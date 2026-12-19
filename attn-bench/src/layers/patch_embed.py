@@ -1,3 +1,5 @@
+from typing import override
+
 import torch
 from torch import nn
 
@@ -15,6 +17,7 @@ class PatchEmbeder(nn.Module):
         super().__init__()
         self.proj = nn.Conv2d(channels, dim, kernel_size=patch_size, stride=patch_size)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         forward pass of the PatchEmbedder class
