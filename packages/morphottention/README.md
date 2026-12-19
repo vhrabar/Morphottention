@@ -4,7 +4,7 @@ Mathematical Morphology-based self-attention module for PyTorch using Flash-styl
 ## Install
 
 Prebuilt wheels are published for CPython 3.14 on Linux (x86_64, aarch64) and
-Windows (x86_64). A working CUDA-enabled PyTorch (`torch >= 2.12`) must already
+Windows (x86_64). A working CUDA-enabled PyTorch (`torch >= 2.13`) must already
 be installed in the environment.
 
 ```bash
@@ -24,16 +24,16 @@ import torch
 from morphottention import MorphoAttention
 
 attn = MorphoAttention(
-    dim=256,       # model dimension D
-    num_heads=8,   # number of attention heads H
-    cube_m=16,     # hypercube width per head
-    scale=1.0,     # softmax temperature
+    dim=256,  # model dimension D
+    num_heads=8,  # number of attention heads H
+    cube_m=16,  # hypercube width per head
+    scale=1.0,  # softmax temperature
     causal=False,  # casual masking flag
     device="cuda",
 )
 
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
-out = attn(x)          # (B, N, D)
+out = attn(x)  # (B, N, D)
 out.sum().backward()
 ```
 
@@ -43,12 +43,14 @@ out.sum().backward()
 from morphottention import morpho_attention
 
 out = morpho_attention(
-    x, 
-    W_phi, 
-    gate_q, 
-    gate_k, 
+    x,
+    W_phi,
+    gate_q,
+    gate_k,
     W_V,
-    num_heads=8, cube_m=16, scale=1.0, 
+    num_heads=8,
+    cube_m=16,
+    scale=1.0,
     causal=False,
 )
 ```
@@ -68,8 +70,15 @@ gate_k = torch.ones(H, cube_m, dtype=torch.float16, device="cuda", requires_grad
 W_V = torch.randn(D, D, dtype=torch.float16, device="cuda", requires_grad=True)
 
 out = MorphoAttentionFunction.apply(
-    x, W_phi, gate_q, gate_k, W_V,
-    H, cube_m, 1.0, False,  # num_heads, cube_m, scale, causal
+    x,
+    W_phi,
+    gate_q,
+    gate_k,
+    W_V,
+    H,
+    cube_m,
+    1.0,
+    False,  # num_heads, cube_m, scale, causal
 )  # (B, N, D)
 out.sum().backward()
 ```

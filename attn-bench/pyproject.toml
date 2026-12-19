@@ -5,8 +5,11 @@ requires-python = ">=3.14"
 
 dependencies = [
     "morphottention",
-    "torch==2.13.0",
-    "numpy==2.4.6",
+    "torch>=2.13",
+    "numpy>=2.4",
+    "albumentations>=2.0.8",
+    "datasets>=5.0",
+    "pillow",
 ]
 
 [[tool.uv.index]]
