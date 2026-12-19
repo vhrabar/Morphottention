@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, override
 
 import numpy as np
 import torch
@@ -7,21 +7,21 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 
-class BaseDataset(Dataset, ABC):
+class BaseDataset(Dataset[tuple[Any, Any]], ABC):
     """
     Dataset abstract class that defines the structure for loading and processing datasets.
     """
 
-    _images = None
-    _labels = None
+    _images: Any = None
+    _labels: Any = None
 
-    def __init__(self, root: str, split: str, transform=None) -> None:
+    def __init__(self, root: str, split: str, transform: Any = None) -> None:
         super().__init__()
         self.root = root
         self.split = split
         self.transform = transform
 
-        self.samples: Any = []
+        self.samples: Any = ()
         self._load_samples()
 
     @abstractmethod
@@ -62,5 +62,6 @@ class BaseDataset(Dataset, ABC):
             return len(self._labels)
         return len(self.samples)
 
+    @override
     def __getitem__(self, index: int) -> tuple[Any, Any]:
         return self._load_sample(index)

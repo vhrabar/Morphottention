@@ -3,10 +3,11 @@
 import argparse
 
 import torch
-from configs import DATASETS, RUNTIMES
-from data import get_loader
 from torch import nn
-from utils import apply_overrides, build_model, build_scheduler, resolve_runtime, train
+
+from src.configs import DATASETS, RUNTIMES
+from src.data import get_loader
+from src.utils import apply_overrides, build_model, build_optimizer, build_scheduler, resolve_runtime, train
 
 
 def main() -> None:
@@ -14,6 +15,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--runtime", choices=sorted(RUNTIMES))
     parser.add_argument("--dataset", choices=DATASETS)
+    parser.add_argument("--data-root", default=None, help="directory holding the datasets (default: ./data)")
     args = parser.parse_args()
 
     runtime = apply_overrides(resolve_runtime(args), args)
@@ -36,7 +38,7 @@ def main() -> None:
         get_loader(runtime.data, "train", device),
         get_loader(runtime.data, "val", device),
     )
-    optimizer = torch.optim.AdamW
+    optimizer = build_optimizer(model, runtime.optim)
     scheduler = build_scheduler(optimizer, runtime.train, len(train_loader))
     criterion = nn.CrossEntropyLoss(label_smoothing=runtime.optim.label_smoothing)
     scaler = torch.amp.GradScaler(device="cuda", enabled=True)

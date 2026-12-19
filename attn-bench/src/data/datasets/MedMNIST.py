@@ -1,6 +1,7 @@
 import shutil
 import zipfile
 from pathlib import Path
+from typing import Any, override
 
 import numpy as np
 
@@ -42,13 +43,14 @@ class MedMNIST(BaseDataset):
         "test": ("test_images", "test_labels"),
     }
 
-    def __init__(self, root: str, split: str = "train", transform=None, size: int = 128):
+    def __init__(self, root: str, split: str = "train", transform: Any = None, size: int = 128):
         """
         size: image resolution, 128 or 224
         """
         self.size = size
         super().__init__(root=root, split=split, transform=transform)
 
+    @override
     def _load_samples(self) -> None:
         root = Path(self.root) / "MedMNIST"
         npz_path = root / f"pathmnist_{self.size}.npz"
