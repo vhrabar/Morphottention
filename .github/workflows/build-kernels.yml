@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: hf
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build kernel via HF Jobs
         uses: huggingface/kernel-builder-job@main
         with:
