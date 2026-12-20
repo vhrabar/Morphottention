@@ -13,8 +13,8 @@
 #include <cuda/utils/smem.cuh>
 #include <cuda/utils/utils.cuh>
 
-#include <c10/cuda/CUDAException.h>
-#include <c10/util/Exception.h>
+#include <torch/csrc/stable/macros.h>
+#include <torch/headeronly/util/Exception.h>
 
 /** Helpers for the architecture being compiled. All of them use the sm_120 version for now. */
 namespace arch {
@@ -44,7 +44,7 @@ namespace impl = sm120;
  * @param head_dim_v value width per head, must match the build
  * @param scale      softmax scale
  * @param stream     stream to launch on
- * @throws c10::Error on invalid arguments or if the device has too little shared memory
+ * @throws std::runtime_error on invalid arguments or if the device has too little shared memory
  */
 void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
                                        const __half* W_V, __half* out, float* lse, const int B, const int N,
@@ -75,7 +75,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param head_dim_v value width per head, must match the build
  * @param scale      softmax scale
  * @param stream     stream to launch on
- * @throws c10::Error on invalid arguments or if the device has too little shared memory
+ * @throws std::runtime_error on invalid arguments or if the device has too little shared memory
  */
 void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi,
                                         const __half* gate_q, const __half* gate_k, const __half* W_V,

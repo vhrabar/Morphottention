@@ -3,9 +3,10 @@
 
 #include <cuda/utils/declarations.cuh>
 
-#include <ATen/ATen.h>
-#include <ATen/cuda/CUDAContext.h>
-#include <c10/cuda/CUDAException.h>
+#include <cuda_runtime.h>
+
+#include <torch/csrc/stable/macros.h>
+#include <torch/headeronly/util/Exception.h>
 
 #include <cstddef>
 
@@ -111,14 +112,17 @@ static_assert(BwdSmem::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared m
  * @param kernel    kernel to configure
  * @param requested dynamic shared memory per block, in bytes
  * @param name      kernel name for the error message
- * @throws c10::Error if the device allows less than requested
+ * @throws std::runtime_error if a CUDA call fails or the device allows less than requested
  */
 template <typename KernelFn>
 void configure_kernel_smem(KernelFn kernel, const size_t requested, const char* name) {
-    const auto device_limit = static_cast<size_t>(at::cuda::getCurrentDeviceProperties()->sharedMemPerBlockOptin);
-    TORCH_CHECK(requested <= device_limit, name, " requires ", requested,
-                " bytes of dynamic smem, exceeds device opt-in limit ", device_limit);
-    C10_CUDA_CHECK(
+    int device = 0;
+    int device_limit = 0;
+    STD_CUDA_CHECK(cudaGetDevice(&device));
+    STD_CUDA_CHECK(cudaDeviceGetAttribute(&device_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device));
+    STD_TORCH_CHECK(requested <= static_cast<size_t>(device_limit), name, " requires ", requested,
+                    " bytes of dynamic smem, exceeds device opt-in limit ", device_limit);
+    STD_CUDA_CHECK(
         cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(requested)));
 }
 

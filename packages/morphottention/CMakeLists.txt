@@ -60,6 +60,9 @@ Python_add_library(_C MODULE WITH_SOABI
         csrc/cuda/attention/attention.cu
 )
 
+# The stable CUDA error checks are only declared when USE_CUDA is set.
+target_compile_definitions(_C PRIVATE USE_CUDA=1)
+
 # -lineinfo on Debug; full device debug (-G) only when explicitly sanitizing.
 option(CUDA_SANITIZE "Build device code with -G for compute-sanitizer" OFF)
 target_compile_options(_C PRIVATE

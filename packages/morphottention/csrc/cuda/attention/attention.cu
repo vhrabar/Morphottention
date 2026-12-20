@@ -449,11 +449,12 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
                                        const int D, const int H, const int cube_m, const int head_dim_v,
                                        const float scale, cudaStream_t stream) {
 
-    TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
-    TORCH_CHECK(D % H == 0, "D must be divisible by H");
-    TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD, "kernel built for fixed (cube_m, head_dim_v)");
-    TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
+    STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
+    STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
+    STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
+    STD_TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD,
+                    "kernel built for fixed (cube_m, head_dim_v)");
+    STD_TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
 
     const auto kernel = morpho_attention_forward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
@@ -464,7 +465,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
 
     kernel<<<grid, block, FwdSmem::BYTES, stream>>>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale);
 
-    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi,
@@ -474,12 +475,13 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                                         const int H, const int cube_m, const int head_dim_v, const float scale,
                                         cudaStream_t stream) {
 
-    TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
-    TORCH_CHECK(D % H == 0, "D must be divisible by H");
-    TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD, "kernel built for fixed (cube_m, head_dim_v)");
-    TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
-    TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
+    STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
+    STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
+    STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
+    STD_TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD,
+                    "kernel built for fixed (cube_m, head_dim_v)");
+    STD_TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
+    STD_TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
 
     const auto kernel = morpho_attention_backward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
@@ -491,5 +493,5 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     kernel<<<grid, block, BwdSmem::BYTES, stream>>>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi,
                                                     d_gate_q, d_gate_k, dW_V, B, N, D, H, scale);
 
-    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
