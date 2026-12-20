@@ -52,7 +52,7 @@ std::vector<Tensor> backward(const Tensor& grad_out, const Tensor& X, const Tens
                              int64_t cube_m, double scale, bool causal);
 
 /**
- * Validates the inputs, allocates the outputs and runs the forward kernel on the current stream.
+ * Validates the inputs, allocates the outputs and runs the forward kernel on the device of X, on its current stream.
  *
  * @param X        tokens [B, N, D] on a CUDA device, fp16 and contiguous
  * @param W_phi    cube projection [D, H * cube_m]
@@ -71,7 +71,8 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
                                    const Tensor& W_V, int64_t H, int64_t cube_m, double scale, bool causal);
 
 /**
- * Validates the inputs, allocates zeroed gradients and runs the backward kernel on the current stream.
+ * Validates the inputs, allocates zeroed gradients and runs the backward kernel on the device of X, on its
+ * current stream.
  *
  * @param grad_out gradient of the output [B, N, D]
  * @param X        tokens [B, N, D] on a CUDA device, fp16 and contiguous

@@ -11,34 +11,37 @@
 using torch::headeronly::ScalarType;
 
 /**
- * Checks that the tensor t is on a CUDA device, fp16 and contiguous, as the kernels expect.
+ * Checks that the tensor t is on the CUDA device with the given index, fp16 and contiguous, as the kernels expect.
  * Throws std::runtime_error otherwise, with name as the argument name in the message.
  */
-auto check = [](const Tensor& t, const char* name) {
+auto check = [](const Tensor& t, const char* name, const int device) {
     STD_TORCH_CHECK(t.is_cuda(), name, " must be a CUDA tensor");
+    STD_TORCH_CHECK(t.get_device_index() == device, name, " is on cuda:", t.get_device_index(),
+                    " but X is on cuda:", device);
     STD_TORCH_CHECK(t.scalar_type() == ScalarType::Half, name, " must be float16");
     STD_TORCH_CHECK(t.is_contiguous(), name, " must be contiguous");
 };
 
 /**
- * Stream that PyTorch currently uses on the current device.
+ * Stream that PyTorch currently uses on a device.
  *
+ * @param device index of the CUDA device
  * @return the CUDA stream, owned by PyTorch
  * @throws std::runtime_error if PyTorch cannot provide the stream
  */
-static cudaStream_t current_stream() {
-    const auto device = torch::stable::accelerator::getCurrentDeviceIndex();
+static cudaStream_t current_stream(const int device) {
     return static_cast<cudaStream_t>(torch::stable::accelerator::getCurrentStream(device).nativeHandle());
 }
 
 std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
                                    const Tensor& W_V, const int64_t H, const int64_t cube_m, const double scale,
                                    const bool causal) {
-    check(X, "X");
-    check(W_phi, "W_phi");
-    check(gate_q, "gate_q");
-    check(gate_k, "gate_k");
-    check(W_V, "W_V");
+    const int device = X.get_device_index();
+    check(X, "X", device);
+    check(W_phi, "W_phi", device);
+    check(gate_q, "gate_q", device);
+    check(gate_k, "gate_k", device);
+    check(W_V, "W_V", device);
 
     STD_TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
     const int64_t B = X.size(0);
@@ -58,13 +61,16 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
     auto out = torch::stable::empty_like(X);
     auto lse = torch::stable::new_empty(X, {B * H, N}, ScalarType::Float);
 
+    // The launcher uses the current device, which need not be the one that holds the tensors.
+    const torch::stable::accelerator::DeviceGuard device_guard(device);
+
     attention_forward_kernel_launcher(
         static_cast<const __half*>(X.const_data_ptr()), static_cast<const __half*>(W_phi.const_data_ptr()),
         static_cast<const __half*>(gate_q.const_data_ptr()), static_cast<const __half*>(gate_k.const_data_ptr()),
         static_cast<const __half*>(W_V.const_data_ptr()), static_cast<__half*>(out.mutable_data_ptr()),
         lse.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
         static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
-        current_stream());
+        current_stream(device));
 
     return {out, lse};
 }
@@ -72,14 +78,16 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
 std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
                                     const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse,
                                     const int64_t H, const int64_t cube_m, const double scale, const bool causal) {
-    check(grad_out, "grad_out");
-    check(X, "X");
-    check(W_phi, "W_phi");
-    check(gate_q, "gate_q");
-    check(gate_k, "gate_k");
-    check(W_V, "W_V");
-    check(out, "out");
+    const int device = X.get_device_index();
+    check(grad_out, "grad_out", device);
+    check(X, "X", device);
+    check(W_phi, "W_phi", device);
+    check(gate_q, "gate_q", device);
+    check(gate_k, "gate_k", device);
+    check(W_V, "W_V", device);
+    check(out, "out", device);
     STD_TORCH_CHECK(lse.is_cuda(), "lse must be a CUDA tensor");
+    STD_TORCH_CHECK(lse.get_device_index() == device, "lse must be on the same device as X");
     STD_TORCH_CHECK(lse.scalar_type() == ScalarType::Float, "lse must be float32");
     STD_TORCH_CHECK(lse.is_contiguous(), "lse must be contiguous");
 
@@ -108,6 +116,9 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
     auto d_gate_k = torch::stable::new_zeros(gate_k, gate_k.sizes(), ScalarType::Float);
     auto dW_V = torch::stable::new_zeros(W_V, W_V.sizes(), ScalarType::Float);
 
+    // The launcher uses the current device, which need not be the one that holds the tensors.
+    const torch::stable::accelerator::DeviceGuard device_guard(device);
+
     attention_backward_kernel_launcher(
         static_cast<const __half*>(grad_out.const_data_ptr()), static_cast<const __half*>(X.const_data_ptr()),
         static_cast<const __half*>(W_phi.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
@@ -116,7 +127,7 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
         dW_phi.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(), d_gate_k.mutable_data_ptr<float>(),
         dW_V.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
         static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
-        current_stream());
+        current_stream(device));
 
     return {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),
             torch::stable::to(d_gate_q, ScalarType::Half), torch::stable::to(d_gate_k, ScalarType::Half),
