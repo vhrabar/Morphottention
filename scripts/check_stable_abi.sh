@@ -10,7 +10,7 @@ library="$target"
 if [[ "$target" == *.whl ]]; then
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    python3 -m zipfile -e "$target" "$tmp"
+    uv run --no-project python -m zipfile -e "$target" "$tmp"
     library="$tmp/morphottention/_C.so"
 fi
 

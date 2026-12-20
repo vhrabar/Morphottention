@@ -4,7 +4,7 @@ Mathematical Morphology-based self-attention module for PyTorch using Flash-styl
 ## Install
 
 Prebuilt wheels are published for Python 3.12 or newer on Linux (x86_64, aarch64) and
-Windows (x86_64). A working CUDA-enabled PyTorch (`torch >= 2.13`) must already
+Windows (x86_64, arm64). A working CUDA-enabled PyTorch (`torch >= 2.13`) must already
 be installed in the environment.
 
 ```bash

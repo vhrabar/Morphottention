@@ -6,35 +6,62 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PACKAGE: morphottention
   PKG_DIR: packages/morphottention
-  CUDA_MAJOR_MINOR: "13-2"
+  CUDA_VERSION: "13.2"
   TORCH_INDEX: https://download.pytorch.org/whl/cu132
   # The oldest supported torch: a wheel built against a newer one may not load on it.
   TORCH_BUILD: "torch==2.13.*"
   # Only runs the build: the wheels do not depend on the Python version.
   BUILD_PYTHON: "3.12"
+  # CUDA and torch for Windows on ARM start at 13.4 and 2.14, and only NVIDIA publishes that torch.
+  WIN_ARM64_CUDA_VERSION: "13.4"
+  WIN_ARM64_TORCH_INDEX: https://pypi.nvidia.com/nvtorch_oot/
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  # Source distribution
-  sdist:
+  # Stops on a tag that does not match the package version, before any wheel is built
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.14"
 
-      - name: Install build dependencies
-        run: uv sync --package morphottention --no-dev --group build --no-install-workspace
+      - name: Check the tag against the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(uv version --package "${PACKAGE}" --short --frozen)"
+          if [ "${GITHUB_EVENT_NAME}" != "release" ]; then
+            echo "::notice::manual run, no tag to check (version ${version})"
+          elif [ "$TAG" != "v${version}" ]; then
+            echo "::error::release tag '${TAG}' does not match version '${version}' in ${PKG_DIR}/pyproject.toml"
+            exit 1
+          fi
+
+  # Source distribution
+  sdist:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
 
       - name: Build sdist
-        run: uv build --package "${PACKAGE}" --sdist --out-dir dist
+        run: |
+          uv venv --python "${BUILD_PYTHON}"
+          uv pip install --group "${PKG_DIR}/pyproject.toml:build"
+          uv build --package "${PACKAGE}" --sdist --no-build-isolation --python .venv --out-dir dist
 
       - uses: actions/upload-artifact@v7
         with:
@@ -43,53 +70,60 @@ jobs:
 
   # Linux wheels (x86_64 + aarch64)
   linux-wheels:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
         include:
-          - arch: x86_64
-            runner: ubuntu-latest
-            container: quay.io/pypa/manylinux_2_28_x86_64
-            cuda_repo: rhel8/x86_64
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-            container: quay.io/pypa/manylinux_2_28_aarch64
-            cuda_repo: rhel8/sbsa
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
+    container: quay.io/pypa/manylinux_2_28_${{ matrix.arch }}
+    env:
+      CC: /opt/rh/gcc-toolset-14/root/usr/bin/gcc
+      CXX: /opt/rh/gcc-toolset-14/root/usr/bin/g++
+      CUDAHOSTCXX: /opt/rh/gcc-toolset-14/root/usr/bin/g++
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install CUDA toolkit
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # The toolkit action runs its installer through sudo, which the manylinux image does not ship.
+      - name: Install sudo and the host compiler
         run: |
-          dnf -y install dnf-plugins-core
-          dnf config-manager --add-repo \
-            "https://developer.download.nvidia.com/compute/cuda/repos/${{ matrix.cuda_repo }}/cuda-rhel8.repo"
-          dnf -y install "cuda-compiler-${CUDA_MAJOR_MINOR}" "cuda-libraries-devel-${CUDA_MAJOR_MINOR}"
+          dnf -y install sudo binutils gcc-toolset-14-gcc gcc-toolset-14-gcc-c++
+          mkdir -p /var/tmp/cuda-runfile
+
+      # TODO: return to Jimver/cuda-toolkit once the changes are merged upstream
+      - name: Install CUDA toolkit
+        id: cuda-toolkit
+        uses: vhrabar/cuda-toolkit@temp
+        with:
+          cuda: ${{ env.CUDA_VERSION }}
+          method: local
+          linux-local-args: '["--toolkit", "--tmpdir=/var/tmp/cuda-runfile"]'
+          use-github-cache: false
+          log-file-suffix: "${{ matrix.arch }}.txt"
 
       - name: Build wheel
         env:
-          CUDA_HOME: /usr/local/cuda-13.2
-          MAX_JOBS: "2"
+          CUDA_HOME: ${{ steps.cuda-toolkit.outputs.CUDA_PATH }}
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
         run: |
-          export PATH="/usr/local/cuda-13.2/bin:/opt/python/cp${BUILD_PYTHON/./}-cp${BUILD_PYTHON/./}/bin:${PATH}"
-          python -m pip install --upgrade pip
-          # CUDA-enabled torch used only to compile against (no build isolation).
-          python -m pip install --index-url "${TORCH_INDEX}" "${TORCH_BUILD}"
-          python -m pip install scikit-build-core==1.2.1 cmake ninja build auditwheel
-          python -m build --wheel --no-isolation "${PKG_DIR}" --outdir dist_raw
+          nvcc --version
+          uv venv --python "${BUILD_PYTHON}"
+          # torch is only compiled against, so it goes into the environment instead of the build requirements.
+          uv pip install --index-url "${TORCH_INDEX}" "${TORCH_BUILD}"
+          uv pip install --group "${PKG_DIR}/pyproject.toml:build"
+          uv build --package "${PACKAGE}" --wheel --no-build-isolation --python .venv --out-dir dist_raw
 
       - name: Repair wheel (retag manylinux, do not vendor torch/cuda)
         run: |
-          export PATH="/opt/python/cp${BUILD_PYTHON/./}-cp${BUILD_PYTHON/./}/bin:${PATH}"
-          auditwheel repair dist_raw/*.whl --wheel-dir dist \
+          uvx auditwheel repair dist_raw/*.whl --wheel-dir dist \
             --exclude 'libtorch*.so*' \
             --exclude 'libc10*.so*' \
-            --exclude 'libcudart.so*' \
-            --exclude 'libcublas*.so*' \
-            --exclude 'libcuda.so*' \
-            --exclude 'libnvToolsExt.so*'
+            --exclude 'libcudart.so*'
           scripts/check_stable_abi.sh dist/*.whl
 
       - uses: actions/upload-artifact@v7
@@ -97,43 +131,60 @@ jobs:
           name: wheels-linux-${{ matrix.arch }}
           path: dist/*.whl
 
-  # Windows wheel (x86_64)
-  windows-wheel:
-    runs-on: windows-2025
+  # Windows wheels (amd64 + arm64)
+  windows-wheels:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Not windows-2025: it has Visual Studio 2026, which crashes the CUDA 13.2 compiler.
+          - { arch: amd64, runner: windows-2022 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.BUILD_PYTHON }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
 
+      # TODO: return to Jimver/cuda-toolkit once the changes are merged upstream
       - name: Install CUDA toolkit
-        uses: Jimver/cuda-toolkit@v0.2.35
+        timeout-minutes: 25
+        uses: vhrabar/cuda-toolkit@temp
         with:
-          cuda: "13.2.0"
+          cuda: ${{ matrix.arch == 'arm64' && env.WIN_ARM64_CUDA_VERSION || env.CUDA_VERSION }}
           method: local
-
-      - name: Verify CUDA CRT headers
-        shell: cmd
-        run: dir "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.2\include\crt"
+          # Only what the build needs on ARM: installing every component hangs there.
+          sub-packages: ${{ matrix.arch == 'arm64' && '["nvcc", "nvvm", "crt", "cudart", "thrust", "visual_studio_integration"]' || '[]' }}
+          use-github-cache: false
+          log-file-suffix: "windows-${{ matrix.arch }}.txt"
 
       - name: Build wheel
         env:
-          MAX_JOBS: "2"
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install --index-url "${env:TORCH_INDEX}" "${env:TORCH_BUILD}"
-          python -m pip install scikit-build-core==1.2.1 cmake ninja build
-          python -m build --wheel --no-isolation "${env:PKG_DIR}" --outdir dist
+          nvcc --version
+          # uv would otherwise run an x86_64 Python on ARM, and build for that.
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            uv venv --python "cpython-${BUILD_PYTHON}-windows-aarch64-none"
+            # NVIDIA's index only has torch, so the packages it needs come from PyPI.
+            uv pip install --extra-index-url "${WIN_ARM64_TORCH_INDEX}" torch
+          else
+            uv venv --python "${BUILD_PYTHON}"
+            uv pip install --index-url "${TORCH_INDEX}" "${TORCH_BUILD}"
+          fi
+          uv pip install --group "${PKG_DIR}/pyproject.toml:build"
+          uv build --package "${PACKAGE}" --wheel --no-build-isolation --python .venv --out-dir dist
 
       - uses: actions/upload-artifact@v7
         with:
-          name: wheels-windows-x86_64
+          name: wheels-windows-${{ matrix.arch }}
           path: dist/*.whl
 
   # The runners have no GPU, so this only checks that each wheel loads and registers its operators.
   import-test:
-    needs: [linux-wheels, windows-wheel]
+    needs: [linux-wheels, windows-wheels]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -142,15 +193,14 @@ jobs:
           - { platform: linux-x86_64, runner: ubuntu-latest, python: "3.12", torch: oldest }
           - { platform: linux-x86_64, runner: ubuntu-latest, python: "3.13", torch: newest }
           - { platform: linux-x86_64, runner: ubuntu-latest, python: "3.14", torch: newest }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, python: "3.12", torch: oldest }
           - { platform: linux-aarch64, runner: ubuntu-24.04-arm, python: "3.14", torch: newest }
-          - { platform: windows-x86_64, runner: windows-2025, python: "3.14", torch: newest }
-    defaults:
-      run:
-        shell: bash
+          - { platform: windows-amd64, runner: windows-2022, python: "3.12", torch: oldest }
+          - { platform: windows-amd64, runner: windows-2022, python: "3.14", torch: newest }
+          - { platform: windows-arm64, runner: windows-11-arm, python: cpython-3.14-windows-aarch64-none, torch: newest }
     steps:
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
 
       - uses: actions/download-artifact@v8
         with:
@@ -161,12 +211,17 @@ jobs:
         env:
           TORCH_SPEC: ${{ matrix.torch == 'oldest' && env.TORCH_BUILD || 'torch' }}
         run: |
-          python -m pip install --index-url "${TORCH_INDEX}" "${TORCH_SPEC}"
-          python -m pip install --no-index --find-links dist "${PACKAGE}"
+          uv venv --python "${{ matrix.python }}"
+          if [ "${{ matrix.platform }}" = windows-arm64 ]; then
+            uv pip install --extra-index-url "${WIN_ARM64_TORCH_INDEX}" "${TORCH_SPEC}"
+          else
+            uv pip install --index-url "${TORCH_INDEX}" "${TORCH_SPEC}"
+          fi
+          uv pip install --no-index --find-links dist "${PACKAGE}"
 
       - name: Import the wheel
         run: |
-          python - <<'EOF'
+          uv run --no-project --python .venv python - <<'EOF'
           import sys
 
           import torch
@@ -175,21 +230,25 @@ jobs:
 
           for op in ("forward", "backward"):
               assert torch._C._dispatch_has_kernel_for_dispatch_key(f"morphottention::{op}", "CUDA"), op
-          print(f"{morphottention.__file__} loads on torch {torch.__version__}, Python {sys.version.split()[0]}")
+          print(f"{morphottention.__file__} loads on torch {torch.__version__}, Python {sys.version}")
           EOF
 
   # Attach every artifact to the GitHub Release
   attach-to-release:
     if: github.event_name == 'release'
-    needs: [sdist, linux-wheels, windows-wheel, import-test]
+    needs: [sdist, linux-wheels, windows-wheels, import-test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: "{sdist,wheels-*}"
           merge-multiple: true
 
       - name: Upload assets
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber --repo "${{ github.repository }}"
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "${GITHUB_REPOSITORY}"

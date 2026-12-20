@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Windows arm64 wheels, for torch 2.14 or newer from NVIDIA's package index.
+
 ### Changed
 
 - Shared memory no longer grows with the model dimension: tokens pass through in fixed-size chunks, and tiles that are never live together share storage. The kernels and launchers use one layout, checked against the budget at compile time.
