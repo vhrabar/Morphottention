@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Shared memory no longer grows with the model dimension: tokens pass through in fixed-size chunks, and tiles that are never live together share storage. The kernels and launchers use one layout, checked against the budget at compile time.
 - Blocks use 512 threads instead of 128.
+- The extension uses the stable libtorch API and no longer depends on the Python version, so one wheel per platform covers every supported Python and torch 2.13 or newer.
 
 ### Fixed
 

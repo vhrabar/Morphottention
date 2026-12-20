@@ -23,42 +23,38 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CUDA_SEPARABLE_COMPILATION OFF)
 
-set(CMAKE_CUDA_ARCHITECTURES 90 100 120)
-set(TORCH_CUDA_ARCH_LIST "9.0;10.0;12.0")
+set(CMAKE_CUDA_ARCHITECTURES 90-real 100-real 120-real)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(Python_FIND_VIRTUALENV FIRST)
 
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python REQUIRED COMPONENTS Interpreter)
 
 execute_process(
-        COMMAND ${Python_EXECUTABLE} -c "import torch; print(torch.utils.cmake_prefix_path)"
-        OUTPUT_VARIABLE TORCH_CMAKE_PREFIX
+        COMMAND ${Python_EXECUTABLE} -c "import pathlib, torch; print(pathlib.Path(torch.__file__).resolve().parent.as_posix())"
+        OUTPUT_VARIABLE TORCH_ROOT
         OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-list(APPEND CMAKE_PREFIX_PATH "${TORCH_CMAKE_PREFIX}")
-find_package(Torch REQUIRED CONFIG)
-
-
-execute_process(
-        COMMAND ${Python_EXECUTABLE} -c "import pathlib, torch; print(pathlib.Path(torch.__file__).resolve().parent / 'lib')"
-        OUTPUT_VARIABLE TORCH_LIB_DIR
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-)
+set(TORCH_LIB_DIR "${TORCH_ROOT}/lib")
 if(NOT EXISTS "${TORCH_LIB_DIR}")
     message(FATAL_ERROR "Could not locate torch lib dir at: ${TORCH_LIB_DIR}")
 endif()
 
+# The stable API lives in torch_cpu, its CUDA error checks in torch_cuda.
+find_library(TORCH_CPU_LIBRARY torch_cpu PATHS "${TORCH_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
+find_library(TORCH_CUDA_LIBRARY torch_cuda PATHS "${TORCH_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
+
 find_package(CUDAToolkit REQUIRED)
 
-Python_add_library(_C MODULE WITH_SOABI
+add_library(_C MODULE
         csrc/cuda/binder.cpp
         csrc/cuda/dispatch.cpp
 
         csrc/cuda/attention/attention.cpp
         csrc/cuda/attention/attention.cu
 )
+set_target_properties(_C PROPERTIES PREFIX "")
 
 # Only the stable libtorch API is used, so the library loads on this torch release and every later one.
 set(MORPHO_TORCH_TARGET "2.13" CACHE STRING "Minimum torch version to target, major.minor")
@@ -78,6 +74,8 @@ target_compile_definitions(_C PRIVATE
 # -lineinfo on Debug; full device debug (-G) only when explicitly sanitizing.
 option(CUDA_SANITIZE "Build device code with -G for compute-sanitizer" OFF)
 target_compile_options(_C PRIVATE
+        # The torch headers need relaxed constexpr.
+        $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--expt-relaxed-constexpr>
         $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--threads=0>
         $<$<AND:$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>,$<CONFIG:Debug>>:-lineinfo>
         $<$<AND:$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>,$<CONFIG:Debug>,$<BOOL:${CUDA_SANITIZE}>>:-G>
@@ -94,15 +92,15 @@ endif()
 target_include_directories(_C PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/csrc
         ${CMAKE_CURRENT_SOURCE_DIR}/csrc/compat
-        ${TORCH_INCLUDE_DIRS}
-        ${Python_INCLUDE_DIRS}
         ${CUDAToolkit_INCLUDE_DIRS}
 )
 
+target_include_directories(_C SYSTEM PRIVATE "${TORCH_ROOT}/include")
+
 target_link_libraries(_C PRIVATE
-        ${TORCH_LIBRARIES}
+        "${TORCH_CPU_LIBRARY}"
+        "${TORCH_CUDA_LIBRARY}"
         CUDA::cudart
-        CUDA::cublas
 )
 
 if(NOT WIN32)
