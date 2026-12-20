@@ -1,14 +1,35 @@
 # Morphottention
+
+![Python](https://img.shields.io/badge/python-%E2%89%A53.12-blue?style=for-the-badge&logo=python)
+![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.13-ee4c2c?style=for-the-badge&logo=pytorch)
+![CUDA](https://img.shields.io/badge/cuda-13-76b900?style=for-the-badge&logo=nvidia)
+[![PyPI Version](https://img.shields.io/pypi/v/morphottention?style=for-the-badge&logo=pypi&logoColor=orange)](https://pypi.org/project/morphottention/)
+![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&logo=opensourceinitiative)
+
 Mathematical Morphology-based self-attention module for PyTorch using Flash-style kernel fusion.
 
 ## Install
 
-Prebuilt wheels are published for Python 3.12 or newer on Linux (x86_64, aarch64) and
-Windows (x86_64, arm64). A working CUDA-enabled PyTorch (`torch >= 2.13`) must already
-be installed in the environment.
+The wheels need `torch >= 2.13` built for CUDA 13 and an NVIDIA GPU. Install torch first, for example:
 
 ```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu132
 pip install morphottention
+```
+
+One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI,
+so it also loads on later torch releases than the one it was built with.
+
+| Platform                | Torch                                        | GPU compute capability |
+|-------------------------|----------------------------------------------|------------------------|
+| Linux (x86_64, aarch64) | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (x86_64)        | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (arm64)         | 2.14 or newer, from NVIDIA's package index   | 8.9, 10.0, 12.0        |
+
+On Windows arm64, torch comes from NVIDIA's index:
+
+```bash
+pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 ```
 
 ## Usage
@@ -28,7 +49,7 @@ attn = MorphoAttention(
     num_heads=8,  # number of attention heads H
     cube_m=16,  # hypercube width per head
     scale=1.0,  # softmax temperature
-    causal=False,  # casual masking flag
+    causal=False,  # causal masking flag
     device="cuda",
 )
 
@@ -88,10 +109,18 @@ out.sum().backward()
 
 ## Building from source
 
-Requires the CUDA 13.X toolkit (`nvcc`) and a matching `torch` build:
+### Clone repo
+```bash
+git clone git@github.com:vhrabar/Morphottention.git
+cd Morphottention
+```
+
+### Building the wheel
+
+Building the CUDA extension from source needs the CUDA 13 toolkit (`nvcc`). No GPU is needed to build:
 
 ```bash
-uv sync --package morphottention --no-dev --group build
+uv sync --no-install-workspace
 uv build --package morphottention --wheel --no-build-isolation
 ```
 

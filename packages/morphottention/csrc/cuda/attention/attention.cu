@@ -25,10 +25,11 @@
  * @param scale    softmax scale
  */
 template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
-__global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __restrict__ W_phi,
-                                                const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
-                                                const __half* __restrict__ W_V, __half* __restrict__ out, float* lse,
-                                                int B, int N, int D, int H, float scale) {
+__global__ __launch_bounds__(BLOCK_SIZE) void
+morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __restrict__ W_phi,
+                                const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
+                                const __half* __restrict__ W_V, __half* __restrict__ out, float* lse, int B, int N,
+                                int D, int H, float scale) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     auto [t, b, tid] = get_coords();
@@ -216,13 +217,13 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
  * @param scale    softmax scale
  */
 template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
-__global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __half* __restrict__ X,
-                                                 const __half* __restrict__ W_phi, const __half* __restrict__ gate_q,
-                                                 const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
-                                                 const __half* __restrict__ out, const float* __restrict__ lse,
-                                                 float* __restrict__ dX, float* __restrict__ dW_phi,
-                                                 float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
-                                                 float* __restrict__ dW_V, int B, int N, int D, int H, float scale) {
+__global__ __launch_bounds__(BLOCK_SIZE) void
+morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __half* __restrict__ X,
+                                 const __half* __restrict__ W_phi, const __half* __restrict__ gate_q,
+                                 const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
+                                 const __half* __restrict__ out, const float* __restrict__ lse, float* __restrict__ dX,
+                                 float* __restrict__ dW_phi, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
+                                 float* __restrict__ dW_V, int B, int N, int D, int H, float scale) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     const auto [t, b, tid] = get_coords();

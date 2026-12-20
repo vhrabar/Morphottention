@@ -9,7 +9,7 @@ static constexpr float LOG2E = 1.44269504088896340736f;
 #define KERNEL_BLOCK_SIZE 512
 #endif
 
-/** Threads per block. */
+/** Threads per block. The kernels pass it to __launch_bounds__, which limits their registers to what a block has. */
 constexpr int BLOCK_SIZE = KERNEL_BLOCK_SIZE;
 /** Warps per block. */
 constexpr int WARPS = BLOCK_SIZE / 32;

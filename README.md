@@ -2,8 +2,8 @@
 
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.12-blue?style=for-the-badge&logo=python)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.13-ee4c2c?style=for-the-badge&logo=pytorch)
-![CUDA](https://img.shields.io/badge/cuda-13.X-76b900?style=for-the-badge&logo=nvidia)
-![PyPI Version](https://img.shields.io/pypi/v/morphottention?style=for-the-badge&logo=pypi&logoColor=orange)
+![CUDA](https://img.shields.io/badge/cuda-13-76b900?style=for-the-badge&logo=nvidia)
+[![PyPI Version](https://img.shields.io/pypi/v/morphottention?style=for-the-badge&logo=pypi&logoColor=orange)](https://pypi.org/project/morphottention/)
 ![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&logo=opensourceinitiative)
 
 
@@ -18,11 +18,26 @@ This is a [uv](https://docs.astral.sh/uv/) workspace:
 
 ## Install
 
-Prebuilt wheels (Python 3.12 or newer; Linux x86_64/aarch64, Windows x86_64/arm64) require a
-CUDA-enabled `torch >= 2.13` already installed:
+The wheels need `torch >= 2.13` built for CUDA 13 and an NVIDIA GPU. Install torch first, for example:
 
 ```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu132
 pip install morphottention
+```
+
+One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI,
+so it also loads on later torch releases than the one it was built with.
+
+| Platform                | Torch                                        | GPU compute capability |
+|-------------------------|----------------------------------------------|------------------------|
+| Linux (x86_64, aarch64) | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (x86_64)        | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (arm64)         | 2.14 or newer, from NVIDIA's package index   | 8.9, 10.0, 12.0        |
+
+On Windows arm64, torch comes from NVIDIA's index:
+
+```bash
+pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 ```
 
 ## Usage
@@ -38,7 +53,7 @@ attn = MorphoAttention(
     num_heads=8,  # number of attention heads H
     cube_m=16,  # hypercube width per head
     scale=1.0,  # softmax temperature
-    causal=False,  # casual masking flag
+    causal=False,  # causal masking flag
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -46,30 +61,28 @@ out = attn(x)  # (B, N, D)
 out.sum().backward()
 ```
 
-## Develop
+## Building from source
 
-Set up the workspace:
+### Clone repo
+```bash
+git clone git@github.com:vhrabar/Morphottention.git
+cd Morphottention
+```
+
+### Setting up the workspace
+
+`torch` comes from the CUDA 13.2 wheel index. This also builds the extension, so it needs `nvcc`:
+
 ```bash
 uv sync
 ```
 
-Install the git hooks (formatting, linting, type checks and commit messages):
-```bash
-uv run prek install
-```
+### Building the wheel
 
-Run the same checks as CI, or fix what can be fixed automatically:
-```bash
-scripts/lint.sh
-scripts/lint.sh fix
-```
-
-Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): what changed`.
-
-Building the CUDA extension from source needs the CUDA 13.X toolkit (`nvcc`):
+Building the CUDA extension from source needs the CUDA 13 toolkit (`nvcc`). No GPU is needed to build:
 
 ```bash
-uv sync --package morphottention --no-dev --group build
+uv sync --no-install-workspace
 uv build --package morphottention --wheel --no-build-isolation
 ```
 

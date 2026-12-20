@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - Windows arm64 wheels, for torch 2.14 or newer from NVIDIA's package index.
+- Kernels for compute capability 8.9 (Ada Lovelace) in the wheels.
 
 ### Changed
 
