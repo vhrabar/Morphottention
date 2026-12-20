@@ -9,14 +9,14 @@ repos:
       # Whitespace and file hygiene. Licence texts are copied verbatim, and uv.lock is generated.
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: ^(uv\.lock|(packages/morphottention/)?LICENSE)$
+        exclude: ^(uv\.lock|(packages/morphottention/)?(LICENSE|THIRD_PARTY_NOTICES))$
         stages: [pre-commit]
       - id: end-of-file-fixer
-        exclude: ^(uv\.lock|(packages/morphottention/)?LICENSE)$
+        exclude: ^(uv\.lock|(packages/morphottention/)?(LICENSE|THIRD_PARTY_NOTICES))$
         stages: [pre-commit]
       - id: mixed-line-ending
         args: [--fix=lf]
-        exclude: ^(uv\.lock|(packages/morphottention/)?LICENSE)$
+        exclude: ^(uv\.lock|(packages/morphottention/)?(LICENSE|THIRD_PARTY_NOTICES))$
         stages: [pre-commit]
       - id: check-case-conflict
         stages: [pre-commit]
@@ -76,7 +76,7 @@ repos:
         name: packaged licence copies match
         entry: scripts/hooks/run scripts/lint.sh license-copies
         language: system
-        files: ^(packages/morphottention/)?LICENSE$
+        files: ^(packages/morphottention/(torch-ext/morphottention/)?)?(LICENSE|THIRD_PARTY_NOTICES)(\.txt)?$
         pass_filenames: false
 
       - id: torch-floor

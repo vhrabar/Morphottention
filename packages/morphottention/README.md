@@ -126,6 +126,8 @@ uv build --package morphottention --wheel --no-build-isolation
 
 ## License
 
-MIT
+Released under the MIT License. See [`LICENSE`](https://github.com/vhrabar/Morphottention/blob/main/LICENSE).
+
+Parts of the code come from NVIDIA and PyTorch under the BSD-3-Clause License, see [`THIRD_PARTY_NOTICES`](https://github.com/vhrabar/Morphottention/blob/main/THIRD_PARTY_NOTICES).
 
 Copyright © 2026 Vedran Hrabar.

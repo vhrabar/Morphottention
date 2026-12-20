@@ -50,10 +50,13 @@ stage_clang_format() {
     uvx "clang-format@${CLANG_FORMAT_VERSION}" --dry-run --Werror $files
 }
 
-LICENSE_COPIES=(LICENSE)
+LICENSE_COPIES=(LICENSE THIRD_PARTY_NOTICES)
 
-# Where each file in LICENSE_COPIES is copied to.
-license_copy_targets() { echo "packages/morphottention/$1"; }
+# Where each file in LICENSE_COPIES is copied to. The .txt copies are for the Hugging Face kernel builder, which
+# only picks up files by extension from torch-ext/morphottention.
+license_copy_targets() {
+    echo "packages/morphottention/$1" "packages/morphottention/torch-ext/morphottention/$1.txt"
+}
 
 stage_license_copies() {
     echo '== License copies =='
