@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # file -> pattern whose first group is the torch major.minor
 PLACES = {
     "packages/morphottention/pyproject.toml": r'"torch>=(\d+\.\d+)"',
+    "packages/morphottention/CMakeLists.txt": r'set\(MORPHO_TORCH_TARGET "(\d+\.\d+)"',
     "attn-bench/pyproject.toml": r'"torch>=(\d+\.\d+)"',
     ".github/workflows/release-wheels.yml": r'TORCH_BUILD: "torch==(\d+\.\d+)\.\*"',
     "README.md": r"`torch >= (\d+\.\d+)`",

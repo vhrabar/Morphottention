@@ -60,8 +60,20 @@ Python_add_library(_C MODULE WITH_SOABI
         csrc/cuda/attention/attention.cu
 )
 
+# Only the stable libtorch API is used, so the library loads on this torch release and every later one.
+set(MORPHO_TORCH_TARGET "2.13" CACHE STRING "Minimum torch version to target, major.minor")
+if(NOT MORPHO_TORCH_TARGET MATCHES "^([0-9]+)\\.([0-9]+)$")
+    message(FATAL_ERROR "MORPHO_TORCH_TARGET must be major.minor, got '${MORPHO_TORCH_TARGET}'")
+endif()
+math(EXPR MORPHO_TORCH_TARGET_HEX "(${CMAKE_MATCH_1} << 56) | (${CMAKE_MATCH_2} << 48)" OUTPUT_FORMAT HEXADECIMAL)
+
+# The two TORCH_ definitions turn the unstable headers into a compile error.
 # The stable CUDA error checks are only declared when USE_CUDA is set.
-target_compile_definitions(_C PRIVATE USE_CUDA=1)
+target_compile_definitions(_C PRIVATE
+        TORCH_STABLE_ONLY
+        TORCH_TARGET_VERSION=${MORPHO_TORCH_TARGET_HEX}ULL
+        USE_CUDA=1
+)
 
 # -lineinfo on Debug; full device debug (-G) only when explicitly sanitizing.
 option(CUDA_SANITIZE "Build device code with -G for compute-sanitizer" OFF)

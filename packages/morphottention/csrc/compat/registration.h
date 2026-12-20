@@ -6,15 +6,24 @@
  * Registration macros for the local CMake / PyPI build. The Hugging Face builder provides its own version.
  */
 
-#include <torch/library.h>
+#include <torch/csrc/stable/library.h>
 
 /**
- * TORCH_LIBRARY that expands NAME first, so that NAME can be a macro.
+ * STABLE_TORCH_LIBRARY that expands NAME first, so that NAME can be a macro.
  *
  * @param NAME   operator namespace
  * @param MODULE name of the library variable in the registration block
  */
-#define TORCH_LIBRARY_EXPAND(NAME, MODULE) TORCH_LIBRARY(NAME, MODULE)
+#define STABLE_TORCH_LIBRARY_EXPAND(NAME, MODULE) STABLE_TORCH_LIBRARY(NAME, MODULE)
+
+/**
+ * STABLE_TORCH_LIBRARY_IMPL that expands NAME first, so that NAME can be a macro.
+ *
+ * @param NAME   operator namespace
+ * @param DEVICE dispatch key the operators are implemented for
+ * @param MODULE name of the library variable in the registration block
+ */
+#define STABLE_TORCH_LIBRARY_IMPL_EXPAND(NAME, DEVICE, MODULE) STABLE_TORCH_LIBRARY_IMPL(NAME, DEVICE, MODULE)
 
 /** Operator namespace. */
 #define TORCH_EXTENSION_NAME morphottention
