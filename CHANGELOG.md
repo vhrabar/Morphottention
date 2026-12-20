@@ -6,10 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Windows arm64 wheels, for torch 2.14 or newer from NVIDIA's package index.
+
 ### Changed
 
 - Shared memory no longer grows with the model dimension: tokens pass through in fixed-size chunks, and tiles that are never live together share storage. The kernels and launchers use one layout, checked against the budget at compile time.
 - Blocks use 512 threads instead of 128.
+- The extension uses the stable libtorch API and no longer depends on the Python version, so one wheel per platform covers every supported Python and torch 2.13 or newer.
 
 ### Fixed
 
@@ -17,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - The backward kernel dropped the gradients that flow through the queries.
 - Gradients are accumulated in fp32 instead of fp16.
 - The shared memory limit is set on every device, not only the first one used.
+- The kernels run on the device that holds the tensors instead of the current device, and inputs on different devices are rejected.
 
 ## [0.2.1] - 2026-07-03
 

@@ -18,7 +18,7 @@ This is a [uv](https://docs.astral.sh/uv/) workspace:
 
 ## Install
 
-Prebuilt wheels (CPython 3.12–3.14; Linux x86_64/aarch64, Windows x86_64) require a
+Prebuilt wheels (Python 3.12 or newer; Linux x86_64/aarch64, Windows x86_64/arm64) require a
 CUDA-enabled `torch >= 2.13` already installed:
 
 ```bash
