@@ -12,11 +12,28 @@
 
 namespace sm120 {
 
-// compile-aware matmul
-template <int M, int N, int WARPS, bool TRANS_B, bool TRANS_A = false>
+/**
+ * Tensor core product C = A @ B, split across the warps of a block. M and N are known at compile time.
+ * M, N and K must be multiples of 16. The caller has to synchronize before reading C.
+ *
+ * @tparam M       rows of C
+ * @tparam N       columns of C
+ * @tparam WARPS   warps per block
+ * @tparam TRANS_B whether B is stored transposed, as [N, K]
+ * @tparam TRANS_A whether A is stored transposed, as [K, M]
+ * @tparam ACCUM   whether to add to C instead of overwriting it
+ * @param C   output in shared memory [M, N]
+ * @param A   left factor [M, K]
+ * @param B   right factor [K, N]
+ * @param K   inner dimension
+ * @param lda leading dimension of A as stored
+ * @param ldb leading dimension of B as stored
+ * @param ldc leading dimension of C
+ */
+template <int M, int N, int WARPS, bool TRANS_B, bool TRANS_A = false, bool ACCUM = false>
 __device__ __forceinline__ void matmul(float* __restrict__ C, const __half* __restrict__ A,
                                        const __half* __restrict__ B, const int K, const int lda, const int ldb,
-                                       const int ldc, const float alpha) {
+                                       const int ldc) {
     using a_layout = std::conditional_t<TRANS_A, nvcuda::wmma::col_major, nvcuda::wmma::row_major>;
     using b_layout = std::conditional_t<TRANS_B, nvcuda::wmma::col_major, nvcuda::wmma::row_major>;
 
@@ -32,7 +49,11 @@ __device__ __forceinline__ void matmul(float* __restrict__ C, const __half* __re
     for (unsigned int mn = warp; mn < TOTAL; mn += WARPS) {
         const unsigned int m = mn / NT;
         const unsigned int n = mn % NT;
-        nvcuda::wmma::fill_fragment(acc, 0.0f);
+        if constexpr (ACCUM) {
+            nvcuda::wmma::load_matrix_sync(acc, C + (m * WM) * ldc + n * WN, ldc, nvcuda::wmma::mem_row_major);
+        } else {
+            nvcuda::wmma::fill_fragment(acc, 0.0f);
+        }
 
         for (int kt = 0; kt < K / WK; ++kt) {
             if constexpr (TRANS_A) {
@@ -52,21 +73,32 @@ __device__ __forceinline__ void matmul(float* __restrict__ C, const __half* __re
             }
             nvcuda::wmma::mma_sync(acc, frag_a, frag_b, acc);
         }
-        if (alpha != 1.0f) {
-#pragma unroll
-            for (float& v : acc.x) {
-                v *= alpha;
-            }
-        }
         nvcuda::wmma::store_matrix_sync(C + (m * WM) * ldc + n * WN, acc, ldc, nvcuda::wmma::mem_row_major);
     }
 }
 
-// runtime-aware matmul
-template <int WARPS, bool TRANS_B, bool TRANS_A = false>
+/**
+ * Tensor core product C = A @ B, split across the warps of a block. The sizes are run-time values.
+ * M, N and K must be multiples of 16. The caller has to synchronize before reading C.
+ *
+ * @tparam WARPS   warps per block
+ * @tparam TRANS_B whether B is stored transposed, as [N, K]
+ * @tparam TRANS_A whether A is stored transposed, as [K, M]
+ * @tparam ACCUM   whether to add to C instead of overwriting it
+ * @param C   output in shared memory [M, N]
+ * @param A   left factor [M, K]
+ * @param B   right factor [K, N]
+ * @param M   rows of C
+ * @param N   columns of C
+ * @param K   inner dimension
+ * @param lda leading dimension of A as stored
+ * @param ldb leading dimension of B as stored
+ * @param ldc leading dimension of C
+ */
+template <int WARPS, bool TRANS_B, bool TRANS_A = false, bool ACCUM = false>
 __device__ __forceinline__ void matmul_dyn(float* __restrict__ C, const __half* __restrict__ A,
                                            const __half* __restrict__ B, const int M, const int N, const int K,
-                                           const int lda, const int ldb, const int ldc, const float alpha) {
+                                           const int lda, const int ldb, const int ldc) {
     using a_layout = std::conditional_t<TRANS_A, nvcuda::wmma::col_major, nvcuda::wmma::row_major>;
     using b_layout = std::conditional_t<TRANS_B, nvcuda::wmma::col_major, nvcuda::wmma::row_major>;
 
@@ -82,7 +114,11 @@ __device__ __forceinline__ void matmul_dyn(float* __restrict__ C, const __half* 
     for (int mn = static_cast<int>(warp); mn < TOTAL; mn += WARPS) {
         const int m = mn / NT;
         const int n = mn % NT;
-        nvcuda::wmma::fill_fragment(acc, 0.0f);
+        if constexpr (ACCUM) {
+            nvcuda::wmma::load_matrix_sync(acc, C + (m * WM) * ldc + n * WN, ldc, nvcuda::wmma::mem_row_major);
+        } else {
+            nvcuda::wmma::fill_fragment(acc, 0.0f);
+        }
 
         for (int kt = 0; kt < K / WK; ++kt) {
             if constexpr (TRANS_A) {
@@ -100,12 +136,6 @@ __device__ __forceinline__ void matmul_dyn(float* __restrict__ C, const __half* 
                 nvcuda::wmma::load_matrix_sync(frag_b, B + (kt * WK) * ldb + n * WN, ldb);
             }
             nvcuda::wmma::mma_sync(acc, frag_a, frag_b, acc);
-        }
-        if (alpha != 1.0f) {
-#pragma unroll
-            for (float& v : acc.x) {
-                v *= alpha;
-            }
         }
         nvcuda::wmma::store_matrix_sync(C + (m * WM) * ldc + n * WN, acc, ldc, nvcuda::wmma::mem_row_major);
     }
