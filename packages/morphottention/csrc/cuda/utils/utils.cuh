@@ -7,21 +7,37 @@
 #include <cuda_fp16.h>
 #include <device_launch_parameters.h>
 
-// Fp32 -> fp16 casters
+/**
+ * Read-only view of an fp16 tensor as the CUDA half type.
+ *
+ * @param t fp16 tensor
+ * @return pointer to the first element
+ */
 inline const __half* h_ptr(const at::Tensor& t) {
     return reinterpret_cast<const __half*>(t.data_ptr<at::Half>());
 }
+/**
+ * View of an fp16 tensor as the CUDA half type.
+ *
+ * @param t fp16 tensor
+ * @return pointer to the first element
+ */
 inline __half* h_ptr(at::Tensor& t) {
     return reinterpret_cast<__half*>(t.data_ptr<at::Half>());
 }
 
+/** Position of a thread in the kernel grid. */
 struct ThreadCoords {
-    const unsigned int b;
-    const unsigned int d;
-    const unsigned int tid;
+    const unsigned int b;   /**< block index along x, here batch * H + head */
+    const unsigned int d;   /**< block index along y, here the query tile */
+    const unsigned int tid; /**< thread index in the block */
 };
 
-// helper boilerplate func to return CUDA dev vars
+/**
+ * Reads the position of the calling thread.
+ *
+ * @return block and thread indices
+ */
 __device__ __forceinline__ ThreadCoords get_coords() {
     return {blockIdx.x, blockIdx.y, threadIdx.x};
 }

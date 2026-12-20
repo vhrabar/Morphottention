@@ -84,12 +84,9 @@ __device__ __forceinline__ void gate_phi(const float* __restrict__ z_stage, cons
     for (unsigned int r = warp; r < ROWS; r += WARPS) {
         float b_acc = 0.0f;
         for (unsigned int c = lane; c < CUBE_M; c += 32) {
-            // sigma (z)
             const float phi = Proj::project(z_stage[r * CUBE_M + c]);
-            // gate @ Phi
             const float g = __half2float(self_gate[c]) * phi;
             code[r * CUBE_M + c] = __float2half(g);
-            // Sigma_c w_c x Phi_c
             b_acc += __half2float(partner_gate[c]) * g;
         }
         b_acc = warpReduceSum(b_acc);
@@ -134,8 +131,8 @@ __device__ __forceinline__ void gate_phi_bwd(const __half* __restrict__ z, const
             const float zi = __half2float(z[r * CUBE_M + c]);
             const float phi = Proj::project(zi);
             const float dcode = d_code[r * CUBE_M + c] + d_bias[r] * w;
-            d_self += dcode * phi;            // self-g @ Phi
-            d_partner += d_bias[r] * g * phi; // partner-g v. bias
+            d_self += dcode * phi;
+            d_partner += d_bias[r] * g * phi;
             dz[r * CUBE_M + c] = __float2half(dcode * g * Proj::grad(zi));
         }
         atomicAdd(&d_self_gate_g[c], d_self);

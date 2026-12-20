@@ -57,7 +57,6 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
     __half* out_s = out + batch * N * D + head * HEAD_DIM_V;
     float* lse_s = lse + bh * N;
 
-    // smem carve
     using Mem = ForwardSmem<HEAD_DIM_V, CUBE_M, BR, BC, DC>;
     extern __shared__ __align__(16) unsigned char smem[];
     auto* q_mem = reinterpret_cast<__half*>(smem + Mem::Q);
@@ -75,7 +74,7 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
     auto* qbias_mem = reinterpret_cast<float*>(smem + Mem::QBIAS);
     auto* cbias_mem = reinterpret_cast<float*>(smem + Mem::CBIAS);
 
-    // runing vars in SMEM
+    // Reset the accumulators.
     for (unsigned int i = tid; i < BR * HEAD_DIM_V; i += blockDim.x) {
         o_acc[i] = 0.0f;
     }
@@ -84,19 +83,18 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
         lse_mem[row] = 0.0f;
     }
 
-    // project Q to the gated unit-hypercube
-    // q = gate_q @ sigma(W_phi.t, x_q) -> q_mem, q_bias = gate_k x q_i
+    // q = gate_q * sigma(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, z_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
     arch::impl::gate_phi<BR, CUBE_M, WARPS>(z_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp, lane);
 
     const float scale_log2 = scale * LOG2E;
 
-    // loop over KV vlocks
+    // Walk over the key/value tiles.
     unsigned int n_tiles = (static_cast<unsigned int>(N) + BC - 1) / BC;
     const int q_global_max = q_row_start + q_rows - 1;
     if (CAUSAL) {
-        // full mask after last row-q
+        // Later tiles are fully masked.
         n_tiles = min(n_tiles, static_cast<unsigned int>(q_global_max) / BC + 1u);
     }
 
@@ -104,9 +102,7 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // project K to the gated hypercube
-        // k = gate_k @ sigma(W_phi.t, x_j) -> k_mem, c_bias = gate_q x k_j
-        // v = W_v x x_j -> v_mem
+        // k = gate_k * sigma(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
                                                                       z_mem, vf_mem, kv_valid, D, ldphi, ldv, tid);
         arch::impl::gate_phi<BC, CUBE_M, WARPS>(z_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp, lane);
@@ -115,12 +111,11 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
         }
         __syncthreads();
 
-        // S_raw = QK.T -> s_mem
+        // S_raw = q @ k.T
         arch::impl::matmul<BR, BC, WARPS, true>(s_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
         __syncthreads();
 
-        // S = (2S_raw − qbias[i] − cbias[j])·scale_log2e
-        // symetry -> -inf mask
+        // S = (2 * S_raw - q_bias - c_bias) * scale * log2(e). Masked entries become -FLT_MAX.
         for (unsigned int row = 0; row < BR / WARPS; row++) {
             const unsigned int row_cor = row + warp * (BR / WARPS);
             const int q_global = q_row_start + static_cast<int>(row_cor);
@@ -164,7 +159,7 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
         }
         __syncthreads();
 
-        // O = alpha O + PV
+        // O = corr * O + P @ v
         for (unsigned int i = tid; i < BR * HEAD_DIM_V; i += blockDim.x) {
             o_acc[i] *= corr_mem[i / HEAD_DIM_V];
         }
@@ -174,7 +169,7 @@ __global__ void morpho_attention_forward_kernel(const __half* __restrict__ X, co
         __syncthreads();
     }
 
-    // store to GMEM
+    // Normalize and write the result.
     for (unsigned int row = 0; row < BR / WARPS; row++) {
         const unsigned int row_cor = row + warp * (BR / WARPS);
         const unsigned int g_row = q_row_start + row_cor;
@@ -262,7 +257,6 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
     float* d_gate_q_h = d_gate_q + head * CUBE_M; // [CUBE_M]
     float* d_gate_k_h = d_gate_k + head * CUBE_M; // [CUBE_M]
 
-    // smem carve
     using Mem = BackwardSmem<HEAD_DIM_V, CUBE_M, BR, BC, DC>;
     extern __shared__ __align__(16) unsigned char smem[];
     auto* q_mem = reinterpret_cast<__half*>(smem + Mem::Q);
@@ -291,13 +285,12 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         dqbias_mem[i] = 0.0f;
     }
 
-    // project Q to the gated unit-hypercube
-    // q = gate_q @ sigma(W_phi.t, x_q) -> q_mem, q_bias = gate_k x q_i
+    // q = gate_q * sigma(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, s_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
     arch::impl::gate_phi<BR, CUBE_M, WARPS>(s_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp, lane);
 
-    // stage dO -> do_mem
+    // Load dO, with zeros past the last token.
     for (unsigned int i = tid; i < BR * HEAD_DIM_V; i += blockDim.x) {
         const unsigned int r = i / HEAD_DIM_V;
         const unsigned int d = i % HEAD_DIM_V;
@@ -326,7 +319,7 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
     }
     __syncthreads();
 
-    // restore S/P from LSE
+    // Recompute P from lse, one key/value tile at a time.
     unsigned int n_tiles = (static_cast<unsigned int>(N) + BC - 1) / BC;
     const int q_global_max = q_row_start + q_rows - 1;
     if (CAUSAL) {
@@ -339,9 +332,7 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // project K to the gated hypercube
-        // k = gate_k @ sigma(W_phi.t, x_j) -> k_mem, c_bias = gate_q x k_j
-        // v = W_v x x_j -> v_mem
+        // k = gate_k * sigma(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
                                                                       s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
         arch::impl::gate_phi<BC, CUBE_M, WARPS>(s_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp, lane);
@@ -353,12 +344,11 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         }
         __syncthreads();
 
-        // S_raw = QK.T -> s_mem
+        // S_raw = q @ k.T
         arch::impl::matmul<BR, BC, WARPS, true>(s_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
         __syncthreads();
 
-        // P = exp((2S_raw − qbias[i] − cbias[j])·scale_log2 − lse[i])
-        // symetry -> -inf mask
+        // P = exp2(S - lse). Masked entries become 0.
         for (unsigned int row = 0; row < BR / WARPS; row++) {
             const unsigned int row_cor = row + warp * (BR / WARPS);
             const int q_global = q_row_start + static_cast<int>(row_cor);
@@ -380,18 +370,17 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         }
         __syncthreads();
 
-        // dP = dO @ V.T -> s_mem
+        // dP = dO @ v.T
         arch::impl::matmul<BR, BC, WARPS, true>(s_mem, do_mem, v_mem, HEAD_DIM_V, HEAD_DIM_V, HEAD_DIM_V, BC);
-        // dV = P.T @ dO -> t_mem
+        // dV = P.T @ dO
         arch::impl::matmul<BC, HEAD_DIM_V, WARPS, false, true>(t_mem, p_h_mem, do_mem, BR, BC, HEAD_DIM_V, HEAD_DIM_V);
         __syncthreads();
-        // V is no longer needed, dV takes its place
+        // dV takes the place of v, which is no longer needed.
         for (unsigned int i = tid; i < BC * HEAD_DIM_V; i += blockDim.x) {
             dv_mem[i] = __float2half(t_mem[i]);
         }
 
-        // dS = P x (dP − delta_i) -> s_mem
-        // d_qbias_i += −scale x Sigma_j dS
+        // dS = P * (dP - delta), dq_bias -= scale * sum_j dS
         for (unsigned int row = 0; row < BR / WARPS; row++) {
             const unsigned int row_cor = row + warp * (BR / WARPS);
             const float delta_i = delta_mem[row_cor];
@@ -411,7 +400,7 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         }
         __syncthreads();
 
-        // d_cbias_j = −scale x Sigma_i dS
+        // dc_bias = -scale * sum_i dS
         for (unsigned int c = tid; c < BC; c += blockDim.x) {
             float col = 0.0f;
             for (unsigned int r = 0; r < BR; r++) {
@@ -421,19 +410,19 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
         }
         __syncthreads();
 
-        // dS_raw = 2 x scale x dS -> p_h_mem
+        // dS_raw = 2 * scale * dS, in place of P.
         for (unsigned int i = tid; i < BR * BC; i += blockDim.x) {
             p_h_mem[i] = __float2half(2.0f * scale * s_mem[i]);
         }
         __syncthreads();
 
-        // dq_code += dS_raw @ K   [BR, CUBE_M]
+        // dq += dS_raw @ k
         arch::impl::matmul<BR, CUBE_M, WARPS, false, false, true>(dq_acc, p_h_mem, k_mem, BC, BC, CUBE_M, CUBE_M);
-        // dk_code = dS_raw.T @ Q   [BC, CUBE_M]
+        // dk = dS_raw.T @ q
         arch::impl::matmul<BC, CUBE_M, WARPS, false, true>(t_mem, p_h_mem, q_mem, BR, BC, CUBE_M, CUBE_M);
         __syncthreads();
 
-        // K/V BWD proj
+        // Gradients through the key and value projections.
         arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS>(z_mem, gate_k_h, gate_q_h, t_mem, dcbias_mem, dz_mem, d_gate_k_h,
                                                     d_gate_q_h, warp, lane);
         arch::impl::project_tokens_bwd<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(
@@ -441,7 +430,7 @@ __global__ void morpho_attention_backward_kernel(const __half* __restrict__ grad
             xt_mem, s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
     }
 
-    // Q BWD proj, once all KV tiles have been added up
+    // Gradients through the query projection, once all key/value tiles have been added up.
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, s_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
     for (unsigned int i = tid; i < BR * CUBE_M; i += blockDim.x) {
@@ -460,20 +449,16 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
                                        const int D, const int H, const int cube_m, const int head_dim_v,
                                        const float scale, cudaStream_t stream) {
 
-    // checkers
     TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     TORCH_CHECK(D % H == 0, "D must be divisible by H");
     TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
     TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD, "kernel built for fixed (cube_m, head_dim_v)");
     TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
 
-    // kernel instance
     const auto kernel = morpho_attention_forward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
-    // smem alloc check
     configure_kernel_smem(kernel, FwdSmem::BYTES, "forward_kernel");
 
-    // launch
     dim3 grid(B * H, (N + BR_FWD - 1) / BR_FWD);
     dim3 block(BLOCK_SIZE);
 
@@ -489,7 +474,6 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                                         const int H, const int cube_m, const int head_dim_v, const float scale,
                                         cudaStream_t stream) {
 
-    // checkers
     TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     TORCH_CHECK(D % H == 0, "D must be divisible by H");
     TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
@@ -497,13 +481,10 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
     TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
 
-    // kernel instance
     const auto kernel = morpho_attention_backward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
-    // smem alloc check
     configure_kernel_smem(kernel, BwdSmem::BYTES, "backward_kernel");
 
-    // launch
     dim3 grid(B * H, (N + BR_BWD - 1) / BR_BWD);
     dim3 block(BLOCK_SIZE);
 

@@ -6,6 +6,10 @@
 #include <c10/cuda/CUDAGuard.h>
 #include <torch/torch.h>
 
+/**
+ * Checks that the tensor t is on a CUDA device, fp16 and contiguous, as the kernels expect.
+ * Throws c10::Error otherwise, with name as the argument name in the message.
+ */
 auto check = [](const torch::Tensor& t, const char* name) {
     TORCH_CHECK(t.is_cuda(), name, " must be a CUDA tensor");
     TORCH_CHECK(t.scalar_type() == torch::kHalf, name, " must be float16");
@@ -16,14 +20,12 @@ std::vector<torch::Tensor> morpho_forward(const torch::Tensor& X, const torch::T
                                           const torch::Tensor& gate_q, const torch::Tensor& gate_k,
                                           const torch::Tensor& W_V, const int64_t H, const int64_t cube_m,
                                           const double scale, const bool causal) {
-    // checkers
     check(X, "X");
     check(W_phi, "W_phi");
     check(gate_q, "gate_q");
     check(gate_k, "gate_k");
     check(W_V, "W_V");
 
-    // shape managment
     TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
     const int64_t B = X.size(0);
     const int64_t N = X.size(1);
@@ -40,7 +42,6 @@ std::vector<torch::Tensor> morpho_forward(const torch::Tensor& X, const torch::T
     auto out = torch::empty_like(X);
     auto lse = torch::empty({B * H, N}, X.options().dtype(torch::kFloat32));
 
-    // launcher
     const c10::cuda::CUDAStreamGuard guard(c10::cuda::getCurrentCUDAStream());
 
     attention_forward_kernel_launcher(reinterpret_cast<const __half*>(X.data_ptr<at::Half>()),
@@ -61,7 +62,6 @@ std::vector<torch::Tensor> morpho_backward(const torch::Tensor& grad_out, const 
                                            const torch::Tensor& gate_k, const torch::Tensor& W_V,
                                            const torch::Tensor& out, const torch::Tensor& lse, const int64_t H,
                                            const int64_t cube_m, const double scale, const bool causal) {
-    // checkers
     check(grad_out, "grad_out");
     check(X, "X");
     check(W_phi, "W_phi");
@@ -73,7 +73,6 @@ std::vector<torch::Tensor> morpho_backward(const torch::Tensor& grad_out, const 
     TORCH_CHECK(lse.scalar_type() == torch::kFloat32, "lse must be float32");
     TORCH_CHECK(lse.is_contiguous(), "lse must be contiguous");
 
-    // shape managment
     TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
     const int64_t B = X.size(0);
     const int64_t N = X.size(1);
@@ -90,14 +89,13 @@ std::vector<torch::Tensor> morpho_backward(const torch::Tensor& grad_out, const 
     TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
     TORCH_CHECK(lse.dim() == 2 && lse.size(0) == B * H && lse.size(1) == N, "lse must be [B*H, N]");
 
-    // grad accumulators: zeroed, and fp32 because the kernel adds many small terms into them via atomics
+    // Zeroed, and fp32 because the kernel adds many small terms with atomics.
     auto dX = torch::zeros_like(X, torch::kFloat32);
     auto dW_phi = torch::zeros_like(W_phi, torch::kFloat32);
     auto d_gate_q = torch::zeros_like(gate_q, torch::kFloat32);
     auto d_gate_k = torch::zeros_like(gate_k, torch::kFloat32);
     auto dW_V = torch::zeros_like(W_V, torch::kFloat32);
 
-    // launcher
     const c10::cuda::CUDAStreamGuard guard(c10::cuda::getCurrentCUDAStream());
 
     attention_backward_kernel_launcher(

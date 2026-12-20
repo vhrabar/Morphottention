@@ -16,11 +16,12 @@
 #include <c10/cuda/CUDAException.h>
 #include <c10/util/Exception.h>
 
+/** Helpers for the architecture being compiled. All of them use the sm_120 version for now. */
 namespace arch {
 #if __CUDA_ARCH__ == 1200
-namespace impl = sm120; // Consumer Blackwell
+namespace impl = sm120;
 #else
-namespace impl = sm120; // fallback
+namespace impl = sm120;
 #endif
 } // namespace arch
 #endif // __CUDACC__
