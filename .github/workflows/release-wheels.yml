@@ -217,7 +217,7 @@ jobs:
           else
             uv pip install --index-url "${TORCH_INDEX}" "${TORCH_SPEC}"
           fi
-          uv pip install --no-index --find-links dist "${PACKAGE}"
+          uv pip install --no-index --no-deps --find-links dist "${PACKAGE}"
 
       - name: Import the wheel
         run: |
