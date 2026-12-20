@@ -1,3 +1,6 @@
+from typing import Any, override
+
+import torch
 from torch import nn
 
 from .attention import MultiHeadSelfAttention
@@ -12,7 +15,7 @@ class EncoderBlock(nn.Module):
         mlp_ratio: float = 4.0,
         dropout: float = 0.0,
         attention_cls: type[nn.Module] = MultiHeadSelfAttention,
-        attention_kwargs: dict | None = None,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         attention_kwargs = attention_kwargs or {}
@@ -28,7 +31,8 @@ class EncoderBlock(nn.Module):
         self.mlp = MLP(dim, hidden_dim=hidden_dim, dropout=dropout)
         self.drop = nn.Dropout(dropout)
 
-    def forward(self, x, attn_bias=None):
+    @override
+    def forward(self, x: torch.Tensor, attn_bias: torch.Tensor | None = None) -> torch.Tensor:
         # Self-attention with residual
         normed = self.norm1(x)
         attn_out, _ = self.attn(normed, normed, normed, attn_bias=attn_bias)

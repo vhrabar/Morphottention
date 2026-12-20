@@ -1,13 +1,14 @@
 [project]
 name = "morphottention"
-version = "0.2.1"
+version = "0.3.0"
 description = "Mathematical Morphology-based self-attention module for PyTorch (CUDA) using Flash-style kernel fusion."
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [
     { name = "Vedran Hrabar", email = "vedran.hrabar@outlook.com" },
 ]
-license = { text = "MIT" }
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 keywords = ["attention", "cuda", "pytorch", "transformer", "morphology", "flash-attention", "ViT"]
 
 classifiers = [
@@ -20,8 +21,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
 
-    "License :: OSI Approved :: MIT License",
-
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
 
@@ -31,6 +30,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
 
     "Topic :: Scientific/Engineering",
@@ -44,12 +44,14 @@ classifiers = [
 ]
 
 dependencies = [
-    "torch>=2.12",
+    "torch>=2.13",
 ]
 
 [project.urls]
-repository = "https://github.com/vhrabar/morphottention"
-documentation =  "https://github.com/vhrabar/morphottention/wiki"
+Homepage = "https://github.com/vhrabar/morphottention"
+Source = "https://github.com/vhrabar/morphottention"
+Documentation = "https://github.com/vhrabar/morphottention/wiki"
+Changelog = "https://github.com/vhrabar/morphottention/blob/main/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/vhrabar/morphottention/issues"
 
 
@@ -60,16 +62,15 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch" }
-torchvision = { index = "pytorch" }
 
 
 [build-system]
-requires = ["scikit-build-core==0.12.2"]
+requires = ["scikit-build-core==1.2.1"]
 build-backend = "scikit_build_core.build"
 
 
 [dependency-groups]
-build = ["scikit-build-core==0.12.2", "cmake", "ninja"]
+build = ["scikit-build-core==1.2.1", "cmake", "ninja"]
 
 
 
@@ -77,6 +78,8 @@ build = ["scikit-build-core==0.12.2", "cmake", "ninja"]
 minimum-version = "build-system.requires"
 cmake.version = ">=3.24"
 build-dir = "build/{wheel_tag}"
+
+wheel.py-api = "py3"
 
 wheel.packages = ["torch-ext/morphottention"]
 editable.rebuild = true

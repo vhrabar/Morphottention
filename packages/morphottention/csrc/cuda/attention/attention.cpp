@@ -2,117 +2,134 @@
 
 #include <cuda/dispatch.h>
 
-#include <ATen/cuda/CUDAContext.h>
-#include <c10/cuda/CUDAGuard.h>
-#include <torch/torch.h>
+#include <torch/csrc/stable/accelerator.h>
+#include <torch/csrc/stable/ops.h>
+#include <torch/csrc/stable/tensor.h>
+#include <torch/headeronly/core/ScalarType.h>
+#include <torch/headeronly/util/Exception.h>
 
-auto check = [](const torch::Tensor& t, const char* name) {
-    TORCH_CHECK(t.is_cuda(), name, " must be a CUDA tensor");
-    TORCH_CHECK(t.scalar_type() == torch::kHalf, name, " must be float16");
-    TORCH_CHECK(t.is_contiguous(), name, " must be contiguous");
+using torch::headeronly::ScalarType;
+
+/**
+ * Checks that the tensor t is on the CUDA device with the given index, fp16 and contiguous, as the kernels expect.
+ * Throws std::runtime_error otherwise, with name as the argument name in the message.
+ */
+auto check = [](const Tensor& t, const char* name, const int device) {
+    STD_TORCH_CHECK(t.is_cuda(), name, " must be a CUDA tensor");
+    STD_TORCH_CHECK(t.get_device_index() == device, name, " is on cuda:", t.get_device_index(),
+                    " but X is on cuda:", device);
+    STD_TORCH_CHECK(t.scalar_type() == ScalarType::Half, name, " must be float16");
+    STD_TORCH_CHECK(t.is_contiguous(), name, " must be contiguous");
 };
 
-std::vector<torch::Tensor> morpho_forward(const torch::Tensor& X, const torch::Tensor& W_phi,
-                                          const torch::Tensor& gate_q, const torch::Tensor& gate_k,
-                                          const torch::Tensor& W_V, const int64_t H, const int64_t cube_m,
-                                          const double scale, const bool causal) {
-    // checkers
-    check(X, "X");
-    check(W_phi, "W_phi");
-    check(gate_q, "gate_q");
-    check(gate_k, "gate_k");
-    check(W_V, "W_V");
+/**
+ * Stream that PyTorch currently uses on a device.
+ *
+ * @param device index of the CUDA device
+ * @return the CUDA stream, owned by PyTorch
+ * @throws std::runtime_error if PyTorch cannot provide the stream
+ */
+static cudaStream_t current_stream(const int device) {
+    return static_cast<cudaStream_t>(torch::stable::accelerator::getCurrentStream(device).nativeHandle());
+}
 
-    // shape managment
-    TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
+std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
+                                   const Tensor& W_V, const int64_t H, const int64_t cube_m, const double scale,
+                                   const bool causal) {
+    const int device = X.get_device_index();
+    check(X, "X", device);
+    check(W_phi, "W_phi", device);
+    check(gate_q, "gate_q", device);
+    check(gate_k, "gate_k", device);
+    check(W_V, "W_V", device);
+
+    STD_TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
     const int64_t B = X.size(0);
     const int64_t N = X.size(1);
     const int64_t D = X.size(2);
 
-    TORCH_CHECK(H > 0 && D % H == 0, "D must be divisible by H");
+    STD_TORCH_CHECK(H > 0 && D % H == 0, "D must be divisible by H");
     const int64_t head_dim_v = D / H;
 
-    TORCH_CHECK(W_phi.dim() == 2 && W_phi.size(0) == D && W_phi.size(1) == H * cube_m, "W_phi must be [D, H*cube_m]");
-    TORCH_CHECK(W_V.dim() == 2 && W_V.size(0) == D && W_V.size(1) == H * head_dim_v, "W_V must be [D, H*head_dim_v]");
-    TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
-    TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
+    STD_TORCH_CHECK(W_phi.dim() == 2 && W_phi.size(0) == D && W_phi.size(1) == H * cube_m,
+                    "W_phi must be [D, H*cube_m]");
+    STD_TORCH_CHECK(W_V.dim() == 2 && W_V.size(0) == D && W_V.size(1) == H * head_dim_v,
+                    "W_V must be [D, H*head_dim_v]");
+    STD_TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
+    STD_TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
 
-    auto out = torch::empty_like(X);
-    auto lse = torch::empty({B * H, N}, X.options().dtype(torch::kFloat32));
+    auto out = torch::stable::empty_like(X);
+    auto lse = torch::stable::new_empty(X, {B * H, N}, ScalarType::Float);
 
-    // launcher
-    const c10::cuda::CUDAStreamGuard guard(c10::cuda::getCurrentCUDAStream());
+    // The launcher uses the current device, which need not be the one that holds the tensors.
+    const torch::stable::accelerator::DeviceGuard device_guard(device);
 
-    attention_forward_kernel_launcher(reinterpret_cast<const __half*>(X.data_ptr<at::Half>()),
-                                      reinterpret_cast<const __half*>(W_phi.data_ptr<at::Half>()),
-                                      reinterpret_cast<const __half*>(gate_q.data_ptr<at::Half>()),
-                                      reinterpret_cast<const __half*>(gate_k.data_ptr<at::Half>()),
-                                      reinterpret_cast<const __half*>(W_V.data_ptr<at::Half>()),
-                                      reinterpret_cast<__half*>(out.data_ptr<at::Half>()), lse.data_ptr<float>(),
-                                      static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
-                                      static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v),
-                                      static_cast<float>(scale), c10::cuda::getCurrentCUDAStream());
+    attention_forward_kernel_launcher(
+        static_cast<const __half*>(X.const_data_ptr()), static_cast<const __half*>(W_phi.const_data_ptr()),
+        static_cast<const __half*>(gate_q.const_data_ptr()), static_cast<const __half*>(gate_k.const_data_ptr()),
+        static_cast<const __half*>(W_V.const_data_ptr()), static_cast<__half*>(out.mutable_data_ptr()),
+        lse.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
+        static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
+        current_stream(device));
 
     return {out, lse};
 }
 
-std::vector<torch::Tensor> morpho_backward(const torch::Tensor& grad_out, const torch::Tensor& X,
-                                           const torch::Tensor& W_phi, const torch::Tensor& gate_q,
-                                           const torch::Tensor& gate_k, const torch::Tensor& W_V,
-                                           const torch::Tensor& out, const torch::Tensor& lse, const int64_t H,
-                                           const int64_t cube_m, const double scale, const bool causal) {
-    // checkers
-    check(grad_out, "grad_out");
-    check(X, "X");
-    check(W_phi, "W_phi");
-    check(gate_q, "gate_q");
-    check(gate_k, "gate_k");
-    check(W_V, "W_V");
-    check(out, "out");
-    TORCH_CHECK(lse.is_cuda(), "lse must be a CUDA tensor");
-    TORCH_CHECK(lse.scalar_type() == torch::kFloat32, "lse must be float32");
-    TORCH_CHECK(lse.is_contiguous(), "lse must be contiguous");
+std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
+                                    const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse,
+                                    const int64_t H, const int64_t cube_m, const double scale, const bool causal) {
+    const int device = X.get_device_index();
+    check(grad_out, "grad_out", device);
+    check(X, "X", device);
+    check(W_phi, "W_phi", device);
+    check(gate_q, "gate_q", device);
+    check(gate_k, "gate_k", device);
+    check(W_V, "W_V", device);
+    check(out, "out", device);
+    STD_TORCH_CHECK(lse.is_cuda(), "lse must be a CUDA tensor");
+    STD_TORCH_CHECK(lse.get_device_index() == device, "lse must be on the same device as X");
+    STD_TORCH_CHECK(lse.scalar_type() == ScalarType::Float, "lse must be float32");
+    STD_TORCH_CHECK(lse.is_contiguous(), "lse must be contiguous");
 
-    // shape managment
-    TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
+    STD_TORCH_CHECK(X.dim() == 3, "X must be [B, N, D]");
     const int64_t B = X.size(0);
     const int64_t N = X.size(1);
     const int64_t D = X.size(2);
 
-    TORCH_CHECK(H > 0 && D % H == 0, "D must be divisible by H");
+    STD_TORCH_CHECK(H > 0 && D % H == 0, "D must be divisible by H");
     const int64_t head_dim_v = D / H;
 
-    TORCH_CHECK(grad_out.sizes() == X.sizes(), "grad_out must match X shape [B, N, D]");
-    TORCH_CHECK(out.sizes() == X.sizes(), "out must match X shape [B, N, D]");
-    TORCH_CHECK(W_phi.dim() == 2 && W_phi.size(0) == D && W_phi.size(1) == H * cube_m, "W_phi must be [D, H*cube_m]");
-    TORCH_CHECK(W_V.dim() == 2 && W_V.size(0) == D && W_V.size(1) == H * head_dim_v, "W_V must be [D, H*head_dim_v]");
-    TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
-    TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
-    TORCH_CHECK(lse.dim() == 2 && lse.size(0) == B * H && lse.size(1) == N, "lse must be [B*H, N]");
+    STD_TORCH_CHECK(grad_out.sizes() == X.sizes(), "grad_out must match X shape [B, N, D]");
+    STD_TORCH_CHECK(out.sizes() == X.sizes(), "out must match X shape [B, N, D]");
+    STD_TORCH_CHECK(W_phi.dim() == 2 && W_phi.size(0) == D && W_phi.size(1) == H * cube_m,
+                    "W_phi must be [D, H*cube_m]");
+    STD_TORCH_CHECK(W_V.dim() == 2 && W_V.size(0) == D && W_V.size(1) == H * head_dim_v,
+                    "W_V must be [D, H*head_dim_v]");
+    STD_TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
+    STD_TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
+    STD_TORCH_CHECK(lse.dim() == 2 && lse.size(0) == B * H && lse.size(1) == N, "lse must be [B*H, N]");
 
-    // grad outputs (zero-initialised: the kernel accumulates into these via atomics)
-    auto dX = torch::zeros_like(X);
-    auto dW_phi = torch::zeros_like(W_phi);
-    auto d_gate_q = torch::zeros_like(gate_q);
-    auto d_gate_k = torch::zeros_like(gate_k);
-    auto dW_V = torch::zeros_like(W_V);
+    // Zeroed, and fp32 because the kernel adds many small terms with atomics.
+    auto dX = torch::stable::new_zeros(X, X.sizes(), ScalarType::Float);
+    auto dW_phi = torch::stable::new_zeros(W_phi, W_phi.sizes(), ScalarType::Float);
+    auto d_gate_q = torch::stable::new_zeros(gate_q, gate_q.sizes(), ScalarType::Float);
+    auto d_gate_k = torch::stable::new_zeros(gate_k, gate_k.sizes(), ScalarType::Float);
+    auto dW_V = torch::stable::new_zeros(W_V, W_V.sizes(), ScalarType::Float);
 
-    // launcher
-    const c10::cuda::CUDAStreamGuard guard(c10::cuda::getCurrentCUDAStream());
+    // The launcher uses the current device, which need not be the one that holds the tensors.
+    const torch::stable::accelerator::DeviceGuard device_guard(device);
 
     attention_backward_kernel_launcher(
-        reinterpret_cast<const __half*>(grad_out.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(X.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(W_phi.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(gate_q.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(gate_k.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(W_V.data_ptr<at::Half>()),
-        reinterpret_cast<const __half*>(out.data_ptr<at::Half>()), lse.data_ptr<float>(),
-        reinterpret_cast<__half*>(dX.data_ptr<at::Half>()), reinterpret_cast<__half*>(dW_phi.data_ptr<at::Half>()),
-        reinterpret_cast<__half*>(d_gate_q.data_ptr<at::Half>()),
-        reinterpret_cast<__half*>(d_gate_k.data_ptr<at::Half>()), reinterpret_cast<__half*>(dW_V.data_ptr<at::Half>()),
-        static_cast<int>(B), static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
-        static_cast<int>(head_dim_v), static_cast<float>(scale), c10::cuda::getCurrentCUDAStream());
+        static_cast<const __half*>(grad_out.const_data_ptr()), static_cast<const __half*>(X.const_data_ptr()),
+        static_cast<const __half*>(W_phi.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
+        static_cast<const __half*>(gate_k.const_data_ptr()), static_cast<const __half*>(W_V.const_data_ptr()),
+        static_cast<const __half*>(out.const_data_ptr()), lse.const_data_ptr<float>(), dX.mutable_data_ptr<float>(),
+        dW_phi.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(), d_gate_k.mutable_data_ptr<float>(),
+        dW_V.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
+        static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
+        current_stream(device));
 
-    return {dX, dW_phi, d_gate_q, d_gate_k, dW_V};
+    return {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),
+            torch::stable::to(d_gate_q, ScalarType::Half), torch::stable::to(d_gate_k, ScalarType::Half),
+            torch::stable::to(dW_V, ScalarType::Half)};
 }

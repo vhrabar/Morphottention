@@ -1,0 +1,140 @@
+name: Release
+
+# Runs when a merge to main bumps the version in packages/morphottention/pyproject.toml:
+#
+#   read the version -> promote the [Unreleased] section of CHANGELOG.md -> commit and tag on main
+#   -> publish the release, which starts release-wheels.yml -> open a PR that syncs main back to dev
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/morphottention/pyproject.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      # A release published with the default token would not start the wheel builds.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Read the version and check whether it is released
+        id: version
+        run: |
+          version="$(uv version --package morphottention --short --frozen)"
+          tag="v${version}"
+          skip=false
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "::notice::${tag} is already tagged, nothing to release."
+            skip=true
+          fi
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "skip=${skip}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require notes under [Unreleased]
+        if: steps.version.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # kacl-cli fails instead of printing nothing when the section is empty.
+          if ! notes="$(uvx --from python-kacl==0.7.3 kacl-cli get unreleased --no-header 2>/dev/null)" || [ -z "$notes" ]; then
+            echo "::error::CHANGELOG.md has nothing under [Unreleased] for ${TAG}. Add the notes in a follow-up commit, then rerun this workflow."
+            exit 1
+          fi
+          echo "$notes"
+
+      - name: Promote [Unreleased] in CHANGELOG.md
+        if: steps.version.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: uvx --from python-kacl==0.7.3 kacl-cli release "$VERSION" --modify --auto-link
+
+      - name: Commit and tag
+        if: steps.version.outputs.skip != 'true'
+        id: commit
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Only the changelog: a change to pyproject.toml would start this workflow again.
+          git add CHANGELOG.md
+          git commit -m "docs(changelog): promote to ${TAG}"
+          git tag -a "$TAG" -m "morphottention ${VERSION}"
+          git push --atomic origin HEAD:main "refs/tags/${TAG}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          uvx --from python-kacl==0.7.3 kacl-cli get "$VERSION" --no-header > "${RUNNER_TEMP}/notes.md"
+          url="$(gh release create "$TAG" --title "$TAG" --notes-file "${RUNNER_TEMP}/notes.md" --target "$SHA")"
+          echo "Published [${TAG}](${url})" >> "$GITHUB_STEP_SUMMARY"
+
+  sync-back:
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Open the sync PR into dev
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          branch="sync-main-${TAG}"
+          git checkout -b "$branch" origin/dev
+          git merge --no-edit origin/main
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/dev)" ]; then
+            echo "dev is already up to date with main."
+            exit 0
+          fi
+          git push --set-upstream origin "$branch"
+
+          gh label create "release changelog" --color 006B75 \
+            --description "Pull requests with a release changelog update" --force
+          gh pr create \
+            --title "Sync ${TAG} back to dev" \
+            --body "Merges the \`${TAG}\` version bump and changelog promotion from \`main\` back into \`dev\`." \
+            --label "release changelog" \
+            --base dev \
+            --head "$branch"

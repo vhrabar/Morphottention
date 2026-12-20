@@ -57,7 +57,6 @@ cmake-build-*/
 
 .vscode/
 .idea/
-.run/
 
 # -------------------------
 # GitHub Actions artifacts
@@ -70,6 +69,10 @@ artifacts/
 # -------------------------
 
 /data/
+/attn-bench/data/
+
+# checkpoints
+models/
 
 # -------------------------
 # Profilers

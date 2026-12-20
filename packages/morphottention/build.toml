@@ -3,11 +3,13 @@ name = "morphottention"
 backends = ["cuda"]
 license = "MIT"
 version = 0
+edition = 6
 
 [general.hub]
 repo-id = "vhrabar/morphottention"
 
 [torch]
+minver = "2.13"
 include = ["csrc", "torch-ext"]
 src = [
   "csrc/cuda/binder.cpp",
@@ -15,8 +17,11 @@ src = [
   "csrc/cuda/dispatch.h",
 ]
 
+[torch.stable-abi]
+cuda = "2.13"
+
 [kernel.morpho]
-backend = "cuda"
+language = "cpp-cuda"
 cuda-capabilities = ["8.9", "9.0", "10.0", "12.0", "12.0a"]
 depends = ["torch"]
 include = ["csrc"]

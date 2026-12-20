@@ -1,14 +1,35 @@
 # Morphottention
+
+![Python](https://img.shields.io/badge/python-%E2%89%A53.12-blue?style=for-the-badge&logo=python)
+![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.13-ee4c2c?style=for-the-badge&logo=pytorch)
+![CUDA](https://img.shields.io/badge/cuda-13-76b900?style=for-the-badge&logo=nvidia)
+[![PyPI Version](https://img.shields.io/pypi/v/morphottention?style=for-the-badge&logo=pypi&logoColor=orange)](https://pypi.org/project/morphottention/)
+![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&logo=opensourceinitiative)
+
 Mathematical Morphology-based self-attention module for PyTorch using Flash-style kernel fusion.
 
 ## Install
 
-Prebuilt wheels are published for CPython 3.14 on Linux (x86_64, aarch64) and
-Windows (x86_64). A working CUDA-enabled PyTorch (`torch >= 2.12`) must already
-be installed in the environment.
+The wheels need `torch >= 2.13` built for CUDA 13 and an NVIDIA GPU. Install torch first, for example:
 
 ```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu132
 pip install morphottention
+```
+
+One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI,
+so it also loads on later torch releases than the one it was built with.
+
+| Platform                | Torch                                        | GPU compute capability |
+|-------------------------|----------------------------------------------|------------------------|
+| Linux (x86_64, aarch64) | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (x86_64)        | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
+| Windows (arm64)         | 2.14 or newer, from NVIDIA's package index   | 8.9, 10.0, 12.0        |
+
+On Windows arm64, torch comes from NVIDIA's index:
+
+```bash
+pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 ```
 
 ## Usage
@@ -24,16 +45,16 @@ import torch
 from morphottention import MorphoAttention
 
 attn = MorphoAttention(
-    dim=256,       # model dimension D
-    num_heads=8,   # number of attention heads H
-    cube_m=16,     # hypercube width per head
-    scale=1.0,     # softmax temperature
-    causal=False,  # casual masking flag
+    dim=256,  # model dimension D
+    num_heads=8,  # number of attention heads H
+    cube_m=16,  # hypercube width per head
+    scale=1.0,  # softmax temperature
+    causal=False,  # causal masking flag
     device="cuda",
 )
 
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
-out = attn(x)          # (B, N, D)
+out = attn(x)  # (B, N, D)
 out.sum().backward()
 ```
 
@@ -43,12 +64,14 @@ out.sum().backward()
 from morphottention import morpho_attention
 
 out = morpho_attention(
-    x, 
-    W_phi, 
-    gate_q, 
-    gate_k, 
+    x,
+    W_phi,
+    gate_q,
+    gate_k,
     W_V,
-    num_heads=8, cube_m=16, scale=1.0, 
+    num_heads=8,
+    cube_m=16,
+    scale=1.0,
     causal=False,
 )
 ```
@@ -68,8 +91,15 @@ gate_k = torch.ones(H, cube_m, dtype=torch.float16, device="cuda", requires_grad
 W_V = torch.randn(D, D, dtype=torch.float16, device="cuda", requires_grad=True)
 
 out = MorphoAttentionFunction.apply(
-    x, W_phi, gate_q, gate_k, W_V,
-    H, cube_m, 1.0, False,  # num_heads, cube_m, scale, causal
+    x,
+    W_phi,
+    gate_q,
+    gate_k,
+    W_V,
+    H,
+    cube_m,
+    1.0,
+    False,  # num_heads, cube_m, scale, causal
 )  # (B, N, D)
 out.sum().backward()
 ```
@@ -79,15 +109,25 @@ out.sum().backward()
 
 ## Building from source
 
-Requires the CUDA 13.X toolkit (`nvcc`) and a matching `torch` build:
+### Clone repo
+```bash
+git clone git@github.com:vhrabar/Morphottention.git
+cd Morphottention
+```
+
+### Building the wheel
+
+Building the CUDA extension from source needs the CUDA 13 toolkit (`nvcc`). No GPU is needed to build:
 
 ```bash
-uv sync --package morphottention --no-dev --group build
+uv sync --no-install-workspace
 uv build --package morphottention --wheel --no-build-isolation
 ```
 
 ## License
 
-MIT
+Released under the MIT License. See [`LICENSE`](https://github.com/vhrabar/Morphottention/blob/main/LICENSE).
+
+Parts of the code come from NVIDIA and PyTorch under the BSD-3-Clause License, see [`THIRD_PARTY_NOTICES`](https://github.com/vhrabar/Morphottention/blob/main/THIRD_PARTY_NOTICES).
 
 Copyright © 2026 Vedran Hrabar.

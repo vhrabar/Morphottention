@@ -1,3 +1,5 @@
+from typing import override
+
 import torch
 import torch.nn as nn
 
@@ -20,6 +22,7 @@ class MLP(nn.Module):
             nn.Dropout(dropout),
         )
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         forward pass

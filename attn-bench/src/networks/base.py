@@ -1,3 +1,5 @@
+from typing import override
+
 import torch
 import torch.nn as nn
 
@@ -49,6 +51,7 @@ class ViT(nn.Module):
     def _classify(self, x: torch.Tensor) -> torch.Tensor:
         return self.head(x[:, 0])
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Forward pass through the ViT model.

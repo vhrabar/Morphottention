@@ -31,6 +31,12 @@
 #include <cuda.h>
 #include <cuda_runtime.h>
 
+/**
+ * Sums a value over a full warp.
+ *
+ * @param val value of the calling thread
+ * @return the sum in lane 0, partial sums in the other lanes
+ */
 __device__ __forceinline__ float warpReduceSum(float val) {
     const unsigned int mask = __activemask();
 
@@ -40,6 +46,12 @@ __device__ __forceinline__ float warpReduceSum(float val) {
     return val;
 }
 
+/**
+ * Sums a value over a full warp.
+ *
+ * @param val value of the calling thread
+ * @return the sum, in every lane
+ */
 __device__ __forceinline__ float warpAllReduceSum(float val) {
     const unsigned int mask = __activemask();
 
@@ -49,6 +61,12 @@ __device__ __forceinline__ float warpAllReduceSum(float val) {
     return val;
 }
 
+/**
+ * Largest value in a full warp.
+ *
+ * @param val value of the calling thread
+ * @return the maximum, in every lane
+ */
 __device__ __forceinline__ float warpMax(float val) {
     const unsigned int mask = __activemask();
     for (int offset = 16; offset > 0; offset /= 2)
@@ -56,6 +74,13 @@ __device__ __forceinline__ float warpMax(float val) {
     return val;
 }
 
+/**
+ * Sums a value over a block. Contains a block barrier, so every thread has to call it.
+ *
+ * @tparam BLOCK_SIZE threads per block, at most 1024
+ * @param val value of the calling thread
+ * @return the sum in thread 0, undefined in the other threads
+ */
 template <int BLOCK_SIZE>
 __device__ __forceinline__ float blockReduceSum(float val) {
     static __shared__ float warp_sums[BLOCK_SIZE / 32];

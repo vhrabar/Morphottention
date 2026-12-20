@@ -4,6 +4,8 @@ Autograd wrapper and nn.Module around the compiled Morphottention CUDA kernels.
 
 from __future__ import annotations
 
+from typing import override
+
 import torch
 from torch import nn
 
@@ -37,7 +39,8 @@ class MorphoAttentionFunction(torch.autograd.Function):
     """
 
     @staticmethod
-    def forward(
+    @override
+    def forward(  # pyrefly: ignore[bad-override]
         ctx: torch.autograd.function.FunctionCtx,
         x: torch.Tensor,
         W_phi: torch.Tensor,
@@ -63,7 +66,8 @@ class MorphoAttentionFunction(torch.autograd.Function):
         return out  # type: ignore[no-any-return]
 
     @staticmethod
-    def backward(
+    @override
+    def backward(  # pyrefly: ignore[bad-override]
         ctx: torch.autograd.function.FunctionCtx,
         grad_out: torch.Tensor,
     ) -> tuple[torch.Tensor | None, ...]:
@@ -134,6 +138,7 @@ class MorphoAttention(nn.Module):
             self.gate_q.fill_(1.0)
             self.gate_k.fill_(1.0)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
             x, self.W_phi, self.gate_q, self.gate_k, self.W_V, self.num_heads, self.cube_m, self.scale, self.causal

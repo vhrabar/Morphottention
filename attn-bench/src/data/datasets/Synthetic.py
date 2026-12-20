@@ -1,3 +1,5 @@
+from typing import Any, override
+
 import torch
 from PIL import Image
 
@@ -9,7 +11,7 @@ class Synthetic(BaseDataset):
         self,
         root: str = "",
         split: str = "train",
-        transform=None,
+        transform: Any = None,
         image_shape: tuple[int, int, int] = (1, 1, 1),
         num_classes: int = 1000,
         length: int = 10_000,
@@ -23,10 +25,12 @@ class Synthetic(BaseDataset):
         self.as_pil = as_pil
         super().__init__(root=root, split=split, transform=None)
 
+    @override
     def _load_samples(self) -> None:
         self.samples = range(self.length)
 
-    def _load_sample(self, index: int):
+    @override
+    def _load_sample(self, index: int) -> tuple[Any, int]:
         gen = torch.Generator().manual_seed(self.seed + index)
 
         if self.as_pil:

@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any, cast, override
 
 import torch
 from torch import nn
@@ -32,6 +32,7 @@ class MultiHeadSelfAttention(nn.Module):
         self.proj = nn.Linear(dim, dim)
         self.dropout = nn.Dropout(dropout)
 
+    @override
     def forward(
         self, x: torch.Tensor, k: torch.Tensor, v: torch.Tensor, attn_bias: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, None]:

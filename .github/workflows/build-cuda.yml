@@ -15,6 +15,7 @@ on:
       - '**/CMakeLists.txt'
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'scripts/check_stable_abi.sh'
   pull_request:
     branches: [main]
     paths:
@@ -26,6 +27,7 @@ on:
       - '**/CMakeLists.txt'
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'scripts/check_stable_abi.sh'
 
 jobs:
   cuda-build:
@@ -35,7 +37,7 @@ jobs:
       CUDAToolkit_ROOT: /usr/local/cuda-13.3
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # free disk space
       - name: Free disk space
@@ -70,7 +72,7 @@ jobs:
 
       # uv package manager
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.14"
           enable-cache: true
@@ -85,3 +87,7 @@ jobs:
         run: uv build --package morphottention --wheel --no-build-isolation
         env:
           MAX_JOBS: "2"
+
+      # The wheel has to load on every supported torch and Python
+      - name: Check for unstable symbols
+        run: scripts/check_stable_abi.sh dist/*.whl

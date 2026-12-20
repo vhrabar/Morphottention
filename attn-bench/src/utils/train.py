@@ -1,15 +1,35 @@
 import math
 import time
+from pathlib import Path
+from typing import Any
 
 import torch
-from configs import TrainConfig
-from networks import ViT
-from torch import Device, nn
-from torch.cpu.amp import GradScaler
+from torch import nn
+from torch.amp import GradScaler
 from torch.nn import CrossEntropyLoss
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader
+
+from src.configs import OptimConfig, Runtime, TrainConfig
+from src.networks import ViT
+
+
+def build_optimizer(model: nn.Module, params: OptimConfig) -> Optimizer:
+    """
+    AdamW without weight decay on biases and norm weights
+    :param model: model to optimize
+    :param params: optimizer parameters
+    :return: optimizer
+    """
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    return torch.optim.AdamW(
+        [
+            {"params": [p for p in trainable if p.ndim > 1], "weight_decay": params.weight_decay},
+            {"params": [p for p in trainable if p.ndim <= 1], "weight_decay": 0.0},
+        ],
+        lr=params.lr,
+    )
 
 
 def build_scheduler(optimizer: Optimizer, params: TrainConfig, steps_per_epoch: int) -> LRScheduler:
@@ -23,7 +43,7 @@ def build_scheduler(optimizer: Optimizer, params: TrainConfig, steps_per_epoch: 
     total_steps = params.epochs * steps_per_epoch
     warmup_steps = params.warmup_epochs * steps_per_epoch
 
-    def lr_lambda(step):
+    def lr_lambda(step: int) -> float:
         if step < warmup_steps:
             return step / max(1, warmup_steps)
         progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
@@ -34,12 +54,12 @@ def build_scheduler(optimizer: Optimizer, params: TrainConfig, steps_per_epoch: 
 
 def train_one_epoch(
     model: ViT,
-    loader: DataLoader,
+    loader: DataLoader[Any],
     optimizer: Optimizer,
     scheduler: LRScheduler,
     scaler: GradScaler,
     criterion: CrossEntropyLoss,
-    device,
+    device: torch.device,
     epoch: int,
 ) -> tuple[float, float]:
     """
@@ -89,7 +109,9 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def evaluate(model: ViT, loader: DataLoader, criterion: CrossEntropyLoss, device) -> tuple[float, float]:
+def evaluate(
+    model: ViT, loader: DataLoader[Any], criterion: CrossEntropyLoss, device: torch.device
+) -> tuple[float, float]:
     """
     Evaluation loop
     :param model:
@@ -116,18 +138,19 @@ def evaluate(model: ViT, loader: DataLoader, criterion: CrossEntropyLoss, device
 
 
 def train(
-    runtime,
+    runtime: Runtime,
     model: ViT,
-    train_loader: DataLoader,
-    val_loader: DataLoader,
+    train_loader: DataLoader[Any],
+    val_loader: DataLoader[Any],
     optimizer: Optimizer,
     scheduler: LRScheduler,
     scaler: GradScaler,
     criterion: CrossEntropyLoss,
-    device: Device,
+    device: torch.device,
 ) -> None:
     best_acc = 0.0
-    ckpt_path = f"models/{runtime.name}_best.pt"
+    ckpt_path = Path("models") / f"{runtime.name}_best.pt"
+    ckpt_path.parent.mkdir(exist_ok=True)
 
     for epoch in range(1, runtime.train.epochs + 1):
         t0 = time.time()

@@ -18,11 +18,12 @@ morphottention-bench   = { workspace = true }
 dev = [
     "pytest",
     "pytest-benchmark",
-    "ruff",
-    "mypy",
-    "scikit-build-core==0.12.2",
+    "ruff==0.17.8",
+    "pyrefly",
+    "prek",
+    "scikit-build-core==1.2.1",
     "cmake",
-    "ninja"
+    "ninja",
 ]
 
 [tool.uv]
@@ -64,19 +65,21 @@ indent-style          = "space"
 docstring-code-format = true
 
 
-[tool.mypy]
-python_version       = "3.10"
-mypy_path            = "src"
-exclude              = ["^attn-bench/", "^build/", "^dist/", "/build/"]
-strict               = true
-warn_unused_ignores  = true
-warn_redundant_casts = true
-warn_unused_configs  = true
-show_error_codes     = true
-pretty               = true
-
-
-[[tool.mypy.overrides]]
-module = [
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+pythonpath = ["attn-bench"]
+addopts = "-ra --strict-markers"
+markers = [
+    "cuda: test requires a CUDA device",
 ]
-ignore_missing_imports = true
+
+
+[tool.pyrefly]
+preset            = "strict"
+python-version    = "3.14"
+search-path       = [".", "attn-bench", "packages/morphottention/torch-ext"]
+project-excludes  = ["**/build/**", "dist/**", "cmake-build-*/**", "**/.venv/**"]
+
+[tool.pyrefly.errors]
+unused-ignore = true

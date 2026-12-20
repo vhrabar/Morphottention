@@ -22,11 +22,26 @@ def get_loader(config: DataConfig, split: str, device: torch.device) -> DataLoad
         transform = augmenter(config.image_size) if split == "train" else eval_transform(config.image_size)
 
     match config.dataset:
+        case "CIFAR100":
+            from src.data.datasets.CIFAR100 import CIFAR100
+
+            dataset = CIFAR100(root=config.data_root, split=split, transform=transform)
+        case "ImageNet":
+            from src.data.datasets.ImageNET import ImageNET
+
+            dataset = ImageNET(root=config.data_root, split=split, transform=transform)
         case "TinyImageNET":
             from src.data.datasets.TinyImageNET import TinyImageNET
 
             dataset = TinyImageNET(root=config.data_root, split=split, transform=transform)
+        case "STL10":
+            from src.data.datasets.STL10 import STL10
 
+            dataset = STL10(root=config.data_root, split=split, transform=transform)
+        case "FashionMNIST":
+            from src.data.datasets.FashionMNIST import FashionMNIST
+
+            dataset = FashionMNIST(root=config.data_root, split=split, transform=transform)
         case "MedMNIST":
             from src.data.datasets.MedMNIST import MedMNIST
 

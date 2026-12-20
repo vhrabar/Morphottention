@@ -1,0 +1,43 @@
+version: 2
+
+registries:
+  pytorch-cu132:
+    type: python-index
+    url: https://download.pytorch.org/whl/cu132
+
+updates:
+  # Python dependencies
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "dev"
+    registries: "*"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    cooldown:
+      default-days: 7
+    groups:
+      dev-tools:
+        patterns: ["ruff", "pyrefly", "prek", "pytest", "pytest-*", "cmake", "ninja", "scikit-build-core"]
+      python:
+        patterns: ["*"]
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Dockerfile base images
+  - package-ecosystem: "docker"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from datasets import Dataset, concatenate_datasets
 
@@ -16,7 +16,7 @@ class ImageNET(BaseDataset):
     _SUBDIR = "ImageNET"
     _SHARD_GLOB = "imagenet-1k-{split}-*.arrow"
 
-    def __init__(self, root: str, split: str = "train", transform=None) -> None:
+    def __init__(self, root: str, split: str = "train", transform: Any = None) -> None:
         self._hf_split = self.SPLIT_MAP[split]
         super().__init__(root=root, split=split, transform=transform)
 
@@ -32,6 +32,7 @@ class ImageNET(BaseDataset):
         else:
             raise FileNotFoundError(f"No shards found for split {self._hf_split}")
 
+    @override
     def _load_samples(self) -> None:
         """
         Build an HF Dataset from local parquet shards.
@@ -45,6 +46,7 @@ class ImageNET(BaseDataset):
         self.classes = getattr(label_feat, "names", None)
         self.class_to_idx = {c: i for i, c in enumerate(self.classes)} if self.classes else None
 
+    @override
     def _get_raw(self, index: int) -> tuple[Any, int]:
         item = self.samples[index]
         return item["image"], int(item["label"])

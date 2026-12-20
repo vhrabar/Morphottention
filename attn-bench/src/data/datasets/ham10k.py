@@ -1,7 +1,7 @@
 import csv
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import numpy as np
 from PIL import Image
@@ -58,6 +58,7 @@ class HAM10k(BaseDataset):
     HAM10000 skin lesion dataset.
     """
 
+    @override
     def _load_samples(self) -> None:
         root = Path(self.root) / "HAM10k"
 
@@ -94,6 +95,7 @@ class HAM10k(BaseDataset):
         self._paths = paths
         self._labels = np.asarray(labels, dtype=np.int64)
 
+    @override
     def _get_raw(self, index: int) -> tuple[Any, int]:
         image = Image.open(self._paths[index])
         return image, int(self._labels[index])

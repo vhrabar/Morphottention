@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # add uv pm
-COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /uvx /bin/
 
 ENV UV_PYTHON_INSTALL_DIR=/python \
     UV_LINK_MODE=copy \
@@ -30,7 +30,7 @@ ENV UV_PYTHON_INSTALL_DIR=/python \
 WORKDIR /app
 
 # deps
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY packages/${KERNEL_PKG}/pyproject.toml  packages/${KERNEL_PKG}/
 COPY attn-bench/pyproject.toml attn-bench/
 
@@ -39,9 +39,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # src + build
 COPY packages/${KERNEL_PKG}/CMakeLists.txt packages/${KERNEL_PKG}/
-COPY packages/${KERNEL_PKG}/README.md packages/${KERNEL_PKG}/
+COPY packages/${KERNEL_PKG}/README.md packages/${KERNEL_PKG}/LICENSE packages/${KERNEL_PKG}/
 COPY packages/${KERNEL_PKG}/csrc/ packages/${KERNEL_PKG}/csrc/
-COPY packages/${KERNEL_PKG}/src/  packages/${KERNEL_PKG}/src/
+COPY packages/${KERNEL_PKG}/torch-ext/ packages/${KERNEL_PKG}/torch-ext/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --package "${KERNEL_PKG}" --no-dev --group build --no-editable
 
