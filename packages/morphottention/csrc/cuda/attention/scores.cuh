@@ -30,6 +30,28 @@ struct SoftHamming {
     }
 };
 
+/**
+ * Separate dot product score
+ * the weighted product sum_c w_c * q_ic * k_jc with w = gate_q * gate_k, where queries and keys have their own
+ * projections.
+ */
+struct Separate {
+    using Proj = Cube<CubeProjection::Identity>; /**< keeps the projected tokens as they are */
+
+    static constexpr float D_R = 1.0f;    /**< derivative of the score with respect to r */
+    static constexpr float D_BIAS = 0.0f; /**< derivative of the score with respect to either bias */
+
+    /**
+     * Score of one query and key pair, before scaling.
+     *
+     * @param r product of the gated codes, sum_c w_c * q_ic * k_jc
+     * @return r
+     */
+    static __device__ __forceinline__ float value(const float r, float, float) {
+        return r;
+    }
+};
+
 } // namespace morph
 
 #endif // MORPHOTTENTION_SCORES_CUH
