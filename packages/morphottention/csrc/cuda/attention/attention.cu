@@ -1,4 +1,5 @@
 #include "attention.cuh"
+#include "scores.cuh"
 
 #include <cfloat>
 
@@ -6,6 +7,7 @@
  * Forward kernel. Each block handles BR query rows of one head and walks over all key/value tiles, keeping
  * a running softmax. The grid is [B * H, ceil(N / BR)].
  *
+ * @tparam Score      score policy
  * @tparam HEAD_DIM_V value width per head
  * @tparam CUBE_M     cube width per head
  * @tparam BR         query rows per block
@@ -24,7 +26,7 @@
  * @param H        number of heads
  * @param scale    softmax scale
  */
-template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
+template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
 __global__ __launch_bounds__(BLOCK_SIZE) void
 morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __restrict__ W_phi,
                                 const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
@@ -84,10 +86,11 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
         lse_mem[row] = 0.0f;
     }
 
-    // q = gate_q * sigma(x_q @ W_phi), q_bias = q . gate_k
+    // q = gate_q * Proj(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, z_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
-    arch::impl::gate_phi<BR, CUBE_M, WARPS>(z_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp, lane);
+    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp,
+                                                                  lane);
 
     const float scale_log2 = scale * LOG2E;
 
@@ -103,10 +106,11 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * sigma(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
+        // k = gate_k * Proj(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
                                                                       z_mem, vf_mem, kv_valid, D, ldphi, ldv, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS>(z_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp, lane);
+        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
+                                                                      lane);
         for (unsigned int i = tid; i < BC * HEAD_DIM_V; i += blockDim.x) {
             v_mem[i] = __float2half(vf_mem[i]);
         }
@@ -116,14 +120,14 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
         arch::impl::matmul<BR, BC, WARPS, true>(s_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
         __syncthreads();
 
-        // S = (2 * S_raw - q_bias - c_bias) * scale * log2(e). Masked entries become -FLT_MAX.
+        // S = Score(S_raw, q_bias, c_bias) * scale * log2(e). Masked entries become -FLT_MAX.
         for (unsigned int row = 0; row < BR / WARPS; row++) {
             const unsigned int row_cor = row + warp * (BR / WARPS);
             const int q_global = q_row_start + static_cast<int>(row_cor);
 
             float tile_max = -FLT_MAX;
             for (unsigned int c = lane; c < BC; c += 32) {
-                float s = (2.0f * s_mem[row_cor * BC + c] - qbias_mem[row_cor] - cbias_mem[c]) * scale_log2;
+                float s = Score::value(s_mem[row_cor * BC + c], qbias_mem[row_cor], cbias_mem[c]) * scale_log2;
                 const int k_global = kv_block_start + static_cast<int>(c);
 
                 bool drop = (static_cast<int>(c) >= kv_valid) || (static_cast<int>(row_cor) >= q_rows);
@@ -192,6 +196,7 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * Backward kernel. Recomputes the attention weights from lse and adds all gradients to global memory with atomics,
  * so the gradient buffers must be zeroed first. The grid is [B * H, ceil(N / BR)].
  *
+ * @tparam Score      score policy
  * @tparam HEAD_DIM_V value width per head
  * @tparam CUBE_M     cube width per head
  * @tparam BR         query rows per block
@@ -216,7 +221,7 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * @param H        number of heads
  * @param scale    softmax scale
  */
-template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
+template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
 __global__ __launch_bounds__(BLOCK_SIZE) void
 morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __half* __restrict__ X,
                                  const __half* __restrict__ W_phi, const __half* __restrict__ gate_q,
@@ -286,10 +291,11 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         dqbias_mem[i] = 0.0f;
     }
 
-    // q = gate_q * sigma(x_q @ W_phi), q_bias = q . gate_k
+    // q = gate_q * Proj(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, s_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
-    arch::impl::gate_phi<BR, CUBE_M, WARPS>(s_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp, lane);
+    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp,
+                                                                  lane);
 
     // Load dO, with zeros past the last token.
     for (unsigned int i = tid; i < BR * HEAD_DIM_V; i += blockDim.x) {
@@ -333,10 +339,11 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * sigma(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
+        // k = gate_k * Proj(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
                                                                       s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS>(s_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp, lane);
+        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
+                                                                      lane);
         for (unsigned int i = tid; i < BC * CUBE_M; i += blockDim.x) {
             z_mem[i] = __float2half(s_mem[i]);
         }
@@ -356,7 +363,7 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
             const float lse_i = lse_mem[row_cor];
 
             for (unsigned int c = lane; c < BC; c += 32) {
-                const float s = (2.0f * s_mem[row_cor * BC + c] - qbias_mem[row_cor] - cbias_mem[c]) * scale_log2;
+                const float s = Score::value(s_mem[row_cor * BC + c], qbias_mem[row_cor], cbias_mem[c]) * scale_log2;
                 const int k_global = kv_block_start + static_cast<int>(c);
 
                 bool drop = (static_cast<int>(c) >= kv_valid) || (static_cast<int>(row_cor) >= q_rows);
@@ -381,7 +388,7 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
             dv_mem[i] = __float2half(t_mem[i]);
         }
 
-        // dS = P * (dP - delta), dq_bias -= scale * sum_j dS
+        // dS = P * (dP - delta), dq_bias += D_BIAS * scale * sum_j dS
         for (unsigned int row = 0; row < BR / WARPS; row++) {
             const unsigned int row_cor = row + warp * (BR / WARPS);
             const float delta_i = delta_mem[row_cor];
@@ -396,24 +403,24 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
 
             row_sum = warpAllReduceSum(row_sum);
             if (lane == 0) {
-                dqbias_mem[row_cor] += -scale * row_sum;
+                dqbias_mem[row_cor] += Score::D_BIAS * scale * row_sum;
             }
         }
         __syncthreads();
 
-        // dc_bias = -scale * sum_i dS
+        // dc_bias = D_BIAS * scale * sum_i dS
         for (unsigned int c = tid; c < BC; c += blockDim.x) {
             float col = 0.0f;
             for (unsigned int r = 0; r < BR; r++) {
                 col += s_mem[r * BC + c];
             }
-            dcbias_mem[c] = -scale * col;
+            dcbias_mem[c] = Score::D_BIAS * scale * col;
         }
         __syncthreads();
 
-        // dS_raw = 2 * scale * dS, in place of P.
+        // dS_raw = D_R * scale * dS, in place of P.
         for (unsigned int i = tid; i < BR * BC; i += blockDim.x) {
-            p_h_mem[i] = __float2half(2.0f * scale * s_mem[i]);
+            p_h_mem[i] = __float2half(Score::D_R * scale * s_mem[i]);
         }
         __syncthreads();
 
@@ -424,8 +431,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         __syncthreads();
 
         // Gradients through the key and value projections.
-        arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS>(z_mem, gate_k_h, gate_q_h, t_mem, dcbias_mem, dz_mem, d_gate_k_h,
-                                                    d_gate_q_h, warp, lane);
+        arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, t_mem, dcbias_mem,
+                                                                          dz_mem, d_gate_k_h, d_gate_q_h, warp, lane);
         arch::impl::project_tokens_bwd<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(
             X_b + kv_block_start * D, W_phi_h, W_V_h, dz_mem, dv_mem, dX_s + kv_block_start * D, dW_phi_h, dW_V_h,
             xt_mem, s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
@@ -438,8 +445,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         z_mem[i] = __float2half(s_mem[i]);
     }
     __syncthreads();
-    arch::impl::gate_phi_bwd<BR, CUBE_M, WARPS>(z_mem, gate_q_h, gate_k_h, dq_acc, dqbias_mem, dz_mem, d_gate_q_h,
-                                                d_gate_k_h, warp, lane);
+    arch::impl::gate_phi_bwd<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, gate_k_h, dq_acc, dqbias_mem,
+                                                                      dz_mem, d_gate_q_h, d_gate_k_h, warp, lane);
     arch::impl::project_tokens_bwd<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, dz_mem,
                                                                       nullptr, dX_s + q_row_start * D, dW_phi_h, dW_V_h,
                                                                       xt_mem, s_mem, t_mem, q_rows, D, ldphi, ldv, tid);
@@ -457,7 +464,8 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
                     "kernel built for fixed (cube_m, head_dim_v)");
     STD_TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
 
-    const auto kernel = morpho_attention_forward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
+    const auto kernel =
+        morpho_attention_forward_kernel<morph::SoftHamming, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
     configure_kernel_smem(kernel, FwdSmem::BYTES, "forward_kernel");
 
@@ -484,7 +492,8 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     STD_TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
     STD_TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
 
-    const auto kernel = morpho_attention_backward_kernel<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
+    const auto kernel =
+        morpho_attention_backward_kernel<morph::SoftHamming, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
     configure_kernel_smem(kernel, BwdSmem::BYTES, "backward_kernel");
 
