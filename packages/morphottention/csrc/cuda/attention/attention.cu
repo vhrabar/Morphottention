@@ -15,7 +15,8 @@
  * @tparam BC         key/value rows per tile
  * @tparam DC         token features staged at a time
  * @param X        tokens [B, N, D]
- * @param W_phi    cube projection [D, H * cube_m]
+ * @param W_phi    query projection [D, H * cube_m]
+ * @param W_k      key projection [D, H * cube_m], W_phi itself when the score shares the projection
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
  * @param W_V      value projection [D, H * head_dim_v]
@@ -30,9 +31,9 @@
 template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
 __global__ __launch_bounds__(BLOCK_SIZE) void
 morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __restrict__ W_phi,
-                                const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
-                                const __half* __restrict__ W_V, __half* __restrict__ out, float* lse, int B, int N,
-                                int D, int H, float scale) {
+                                const __half* __restrict__ W_k, const __half* __restrict__ gate_q,
+                                const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
+                                __half* __restrict__ out, float* lse, int B, int N, int D, int H, float scale) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     auto [t, b, tid] = get_coords();
@@ -55,6 +56,7 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
 
     const __half* X_b = X + batch * N * D;
     const __half* W_phi_h = W_phi + head * CUBE_M;
+    const __half* W_k_h = W_k + head * CUBE_M;
     const __half* W_V_h = W_V + head * HEAD_DIM_V;
     const __half* gate_q_h = gate_q + head * CUBE_M;
     const __half* gate_k_h = gate_k + head * CUBE_M;
@@ -107,8 +109,8 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * Proj(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
-        arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
+        // k = gate_k * Proj(x_k @ W_k), c_bias = k . gate_q, v = x_k @ W_V
+        arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_k_h, W_V_h, xt_mem,
                                                                       z_mem, vf_mem, kv_valid, D, ldphi, ldv, tid);
         arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
                                                                       lane);
@@ -205,7 +207,8 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * @tparam DC         token features staged at a time
  * @param grad_out gradient of the output [B, N, D]
  * @param X        tokens [B, N, D]
- * @param W_phi    cube projection [D, H * cube_m]
+ * @param W_phi    query projection [D, H * cube_m]
+ * @param W_k      key projection [D, H * cube_m], W_phi itself when the score shares the projection
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
  * @param W_V      value projection [D, H * head_dim_v]
@@ -213,6 +216,7 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * @param lse      denominators of the forward kernel [B * H, N]
  * @param dX       token gradient, added to [B, N, D]
  * @param dW_phi   gradient of W_phi, added to [D, H * cube_m]
+ * @param dW_k     gradient of W_k, added to [D, H * cube_m], dW_phi itself when the score shares the projection
  * @param d_gate_q gradient of gate_q, added to [H, cube_m]
  * @param d_gate_k gradient of gate_k, added to [H, cube_m]
  * @param dW_V     gradient of W_V, added to [D, H * head_dim_v]
@@ -223,13 +227,12 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * @param scale    softmax scale
  */
 template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
-__global__ __launch_bounds__(BLOCK_SIZE) void
-morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __half* __restrict__ X,
-                                 const __half* __restrict__ W_phi, const __half* __restrict__ gate_q,
-                                 const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
-                                 const __half* __restrict__ out, const float* __restrict__ lse, float* __restrict__ dX,
-                                 float* __restrict__ dW_phi, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
-                                 float* __restrict__ dW_V, int B, int N, int D, int H, float scale) {
+__global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
+    const __half* __restrict__ grad_out, const __half* __restrict__ X, const __half* __restrict__ W_phi,
+    const __half* __restrict__ W_k, const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
+    const __half* __restrict__ W_V, const __half* __restrict__ out, const float* __restrict__ lse,
+    float* __restrict__ dX, float* dW_phi, float* dW_k, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
+    float* __restrict__ dW_V, int B, int N, int D, int H, float scale) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     const auto [t, b, tid] = get_coords();
@@ -252,6 +255,7 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
 
     const __half* X_b = X + batch * N * D;
     const __half* W_phi_h = W_phi + head * CUBE_M;
+    const __half* W_k_h = W_k + head * CUBE_M;
     const __half* W_V_h = W_V + head * HEAD_DIM_V;
     const __half* gate_q_h = gate_q + head * CUBE_M;
     const __half* gate_k_h = gate_k + head * CUBE_M;
@@ -260,6 +264,7 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
     const float* lse_s = lse + bh * N;
     float* dX_s = dX + batch * N * D;
     float* dW_phi_h = dW_phi + head * CUBE_M;     // [D, CUBE_M] head slice, ld = ldphi
+    float* dW_k_h = dW_k + head * CUBE_M;         // [D, CUBE_M] head slice, ld = ldphi, may be dW_phi_h
     float* dW_V_h = dW_V + head * HEAD_DIM_V;     // [D, HEAD_DIM_V] head slice, ld = ldv
     float* d_gate_q_h = d_gate_q + head * CUBE_M; // [CUBE_M]
     float* d_gate_k_h = d_gate_k + head * CUBE_M; // [CUBE_M]
@@ -340,8 +345,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * Proj(x_k @ W_phi), c_bias = k . gate_q, v = x_k @ W_V
-        arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_phi_h, W_V_h, xt_mem,
+        // k = gate_k * Proj(x_k @ W_k), c_bias = k . gate_q, v = x_k @ W_V
+        arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_k_h, W_V_h, xt_mem,
                                                                       s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
         arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
                                                                       lane);
@@ -435,8 +440,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, t_mem, dcbias_mem,
                                                                           dz_mem, d_gate_k_h, d_gate_q_h, warp, lane);
         arch::impl::project_tokens_bwd<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(
-            X_b + kv_block_start * D, W_phi_h, W_V_h, dz_mem, dv_mem, dX_s + kv_block_start * D, dW_phi_h, dW_V_h,
-            xt_mem, s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
+            X_b + kv_block_start * D, W_k_h, W_V_h, dz_mem, dv_mem, dX_s + kv_block_start * D, dW_k_h, dW_V_h, xt_mem,
+            s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
     }
 
     // Gradients through the query projection, once all key/value tiles have been added up.
@@ -458,7 +463,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
  *
  * @tparam Score score policy
  * @param X        tokens [B, N, D]
- * @param W_phi    cube projection [D, H * cube_m]
+ * @param W_phi    query projection [D, H * cube_m]
+ * @param W_k      key projection [D, H * cube_m], W_phi itself when the score shares the projection
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
  * @param W_V      value projection [D, H * head_dim_v]
@@ -473,9 +479,9 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
 template <typename Score>
-static void launch_forward(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
-                           const __half* W_V, __half* out, float* lse, const int B, const int N, const int D,
-                           const int H, const float scale, cudaStream_t stream) {
+static void launch_forward(const __half* X, const __half* W_phi, const __half* W_k, const __half* gate_q,
+                           const __half* gate_k, const __half* W_V, __half* out, float* lse, const int B, const int N,
+                           const int D, const int H, const float scale, cudaStream_t stream) {
     const auto kernel = morpho_attention_forward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
     configure_kernel_smem(kernel, FwdSmem::BYTES, "forward_kernel");
@@ -483,7 +489,7 @@ static void launch_forward(const __half* X, const __half* W_phi, const __half* g
     dim3 grid(B * H, (N + BR_FWD - 1) / BR_FWD);
     dim3 block(BLOCK_SIZE);
 
-    kernel<<<grid, block, FwdSmem::BYTES, stream>>>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale);
+    kernel<<<grid, block, FwdSmem::BYTES, stream>>>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
@@ -502,7 +508,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
 
     switch (score) {
     case morph::ScoreKind::SoftHamming:
-        launch_forward<morph::SoftHamming>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        launch_forward<morph::SoftHamming>(X, W_phi, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
@@ -514,7 +520,8 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @tparam Score score policy
  * @param grad_out gradient of the output [B, N, D]
  * @param X        tokens [B, N, D]
- * @param W_phi    cube projection [D, H * cube_m]
+ * @param W_phi    query projection [D, H * cube_m]
+ * @param W_k      key projection [D, H * cube_m], W_phi itself when the score shares the projection
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
  * @param W_V      value projection [D, H * head_dim_v]
@@ -522,6 +529,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param lse      denominators of the forward kernel [B * H, N]
  * @param dX       token gradient, added to [B, N, D]
  * @param dW_phi   gradient of W_phi, added to [D, H * cube_m]
+ * @param dW_k     gradient of W_k, added to [D, H * cube_m], dW_phi itself when the score shares the projection
  * @param d_gate_q gradient of gate_q, added to [H, cube_m]
  * @param d_gate_k gradient of gate_k, added to [H, cube_m]
  * @param dW_V     gradient of W_V, added to [D, H * head_dim_v]
@@ -534,10 +542,11 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
 template <typename Score>
-static void launch_backward(const __half* grad_out, const __half* X, const __half* W_phi, const __half* gate_q,
-                            const __half* gate_k, const __half* W_V, const __half* out, const float* lse, float* dX,
-                            float* dW_phi, float* d_gate_q, float* d_gate_k, float* dW_V, const int B, const int N,
-                            const int D, const int H, const float scale, cudaStream_t stream) {
+static void launch_backward(const __half* grad_out, const __half* X, const __half* W_phi, const __half* W_k,
+                            const __half* gate_q, const __half* gate_k, const __half* W_V, const __half* out,
+                            const float* lse, float* dX, float* dW_phi, float* dW_k, float* d_gate_q, float* d_gate_k,
+                            float* dW_V, const int B, const int N, const int D, const int H, const float scale,
+                            cudaStream_t stream) {
     const auto kernel = morpho_attention_backward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
     configure_kernel_smem(kernel, BwdSmem::BYTES, "backward_kernel");
@@ -545,8 +554,8 @@ static void launch_backward(const __half* grad_out, const __half* X, const __hal
     dim3 grid(B * H, (N + BR_BWD - 1) / BR_BWD);
     dim3 block(BLOCK_SIZE);
 
-    kernel<<<grid, block, BwdSmem::BYTES, stream>>>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi,
-                                                    d_gate_q, d_gate_k, dW_V, B, N, D, H, scale);
+    kernel<<<grid, block, BwdSmem::BYTES, stream>>>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi,
+                                                    dW_k, d_gate_q, d_gate_k, dW_V, B, N, D, H, scale);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
@@ -568,8 +577,8 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
 
     switch (score) {
     case morph::ScoreKind::SoftHamming:
-        launch_backward<morph::SoftHamming>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi, d_gate_q,
-                                            d_gate_k, dW_V, B, N, D, H, scale, stream);
+        launch_backward<morph::SoftHamming>(grad_out, X, W_phi, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi,
+                                            dW_phi, d_gate_q, d_gate_k, dW_V, B, N, D, H, scale, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
