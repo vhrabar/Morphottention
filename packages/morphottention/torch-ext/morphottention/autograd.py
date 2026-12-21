@@ -14,6 +14,18 @@ try:
 except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
+# Score names and their operator values,
+SCORES = {"soft_hamming": 0}
+
+
+def _score_id(score: str) -> int:
+    """
+    Operator value of a score name.
+    """
+    if score not in SCORES:
+        raise ValueError(f"unknown score {score!r}, expected one of: {', '.join(SCORES)}")
+    return SCORES[score]
+
 
 @torch.library.register_fake(add_op_namespace_prefix("forward"))  # type: ignore[untyped-decorator]
 def _morpho_forward_fake(
@@ -26,6 +38,7 @@ def _morpho_forward_fake(
     cube_m: int,
     scale: float,
     causal: bool,
+    score: int = 0,
 ) -> list[torch.Tensor]:
     B, N, _D = X.shape
     out = torch.empty_like(X)
@@ -51,18 +64,20 @@ class MorphoAttentionFunction(torch.autograd.Function):
         cube_m: int,
         scale: float,
         causal: bool,
+        score: int = 0,
     ) -> torch.Tensor:
         if not x.is_cuda:
             raise ValueError("MorphoAttention expects a CUDA tensor")
 
         x = x.contiguous()
-        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal)
+        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score)
 
         ctx.save_for_backward(x, W_phi, gate_q, gate_k, W_V, out, lse)
         ctx.H = H  # type: ignore[attr-defined]
         ctx.cube_m = cube_m  # type: ignore[attr-defined]
         ctx.scale = scale  # type: ignore[attr-defined]
         ctx.causal = causal  # type: ignore[attr-defined]
+        ctx.score = score  # type: ignore[attr-defined]
         return out  # type: ignore[no-any-return]
 
     @staticmethod
@@ -87,9 +102,10 @@ class MorphoAttentionFunction(torch.autograd.Function):
             ctx.cube_m,  # type: ignore[attr-defined]
             ctx.scale,  # type: ignore[attr-defined]
             ctx.causal,  # type: ignore[attr-defined]
+            ctx.score,  # type: ignore[attr-defined]
         )
 
-        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None
+        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None
 
 
 class MorphoAttention(nn.Module):
@@ -100,6 +116,7 @@ class MorphoAttention(nn.Module):
     :param cube_m: hypercube width per head ``m`` (the score-GEMM contraction dim).
     :param scale: softmax temperature.
     :param causal: whether to apply causal masking.
+    :param score: name of the attention score, one of ``SCORES``.
     """
 
     def __init__(
@@ -110,18 +127,21 @@ class MorphoAttention(nn.Module):
         *,
         scale: float = 1.0,
         causal: bool = False,
+        score: str = "soft_hamming",
         dtype: torch.dtype = torch.float16,
         device: torch.device | str | None = None,
     ) -> None:
         super().__init__()
         if dim % num_heads != 0:
             raise ValueError(f"dim ({dim}) must be divisible by num_heads ({num_heads})")
+        _score_id(score)  # reject unknown names here instead of in the first forward pass
 
         self.dim = dim
         self.num_heads = num_heads
         self.cube_m = cube_m
         self.scale = scale
         self.causal = causal
+        self.score = score
 
         head_dim_v = dim // num_heads
         self.W_phi = nn.Parameter(torch.empty(dim, num_heads * cube_m, dtype=dtype, device=device))
@@ -141,7 +161,16 @@ class MorphoAttention(nn.Module):
     @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-            x, self.W_phi, self.gate_q, self.gate_k, self.W_V, self.num_heads, self.cube_m, self.scale, self.causal
+            x,
+            self.W_phi,
+            self.gate_q,
+            self.gate_k,
+            self.W_V,
+            self.num_heads,
+            self.cube_m,
+            self.scale,
+            self.causal,
+            _score_id(self.score),
         )
 
 
@@ -156,6 +185,7 @@ def morpho_attention(
     *,
     scale: float = 1.0,
     causal: bool = False,
+    score: str = "soft_hamming",
 ) -> torch.Tensor:
     """
     Apply the Morphottention attention mechanism with autograd support.
@@ -163,5 +193,5 @@ def morpho_attention(
     :returns: the attention output, differentiable w.r.t. ``x``.
     """
     return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal
+        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score)
     )

@@ -21,12 +21,13 @@ using torch::stable::Tensor;
  * @param cube_m   cube width per head
  * @param scale    softmax scale
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param score    score to use, a value of morph::ScoreKind
  * @return {out, lse}: output [B, N, D] and the fp32 log2 softmax denominators [B * H, N]
- * @throws std::runtime_error if a device, type, layout or shape does not match
+ * @throws std::runtime_error if a device, type, layout or shape does not match, or the score is unknown
  * @see morpho_forward
  */
 std::vector<Tensor> forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
-                            const Tensor& W_V, int64_t H, int64_t cube_m, double scale, bool causal);
+                            const Tensor& W_V, int64_t H, int64_t cube_m, double scale, bool causal, int64_t score);
 
 /**
  * Backward operator, registered as morphottention::backward.
@@ -43,13 +44,14 @@ std::vector<Tensor> forward(const Tensor& X, const Tensor& W_phi, const Tensor& 
  * @param cube_m   cube width per head
  * @param scale    softmax scale
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param score    score to use, a value of morph::ScoreKind
  * @return {dX, dW_phi, d_gate_q, d_gate_k, dW_V} in fp16, shaped like the inputs
- * @throws std::runtime_error if a device, type, layout or shape does not match
+ * @throws std::runtime_error if a device, type, layout or shape does not match, or the score is unknown
  * @see morpho_backward
  */
 std::vector<Tensor> backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
                              const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse, int64_t H,
-                             int64_t cube_m, double scale, bool causal);
+                             int64_t cube_m, double scale, bool causal, int64_t score);
 
 /**
  * Validates the inputs, allocates the outputs and runs the forward kernel on the device of X, on its current stream.
@@ -63,12 +65,14 @@ std::vector<Tensor> backward(const Tensor& grad_out, const Tensor& X, const Tens
  * @param cube_m   cube width per head
  * @param scale    softmax scale
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param score    score to use, a value of morph::ScoreKind
  * @return {out, lse}: output [B, N, D] and the fp32 log2 softmax denominators [B * H, N]
- * @throws std::runtime_error if a device, type, layout or shape does not match
+ * @throws std::runtime_error if a device, type, layout or shape does not match, or the score is unknown
  * @see attention_forward_kernel_launcher
  */
 std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
-                                   const Tensor& W_V, int64_t H, int64_t cube_m, double scale, bool causal);
+                                   const Tensor& W_V, int64_t H, int64_t cube_m, double scale, bool causal,
+                                   int64_t score);
 
 /**
  * Validates the inputs, allocates zeroed gradients and runs the backward kernel on the device of X, on its
@@ -86,12 +90,13 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
  * @param cube_m   cube width per head
  * @param scale    softmax scale
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param score    score to use, a value of morph::ScoreKind
  * @return {dX, dW_phi, d_gate_q, d_gate_k, dW_V} in fp16, shaped like the inputs
- * @throws std::runtime_error if a device, type, layout or shape does not match
+ * @throws std::runtime_error if a device, type, layout or shape does not match, or the score is unknown
  * @see attention_backward_kernel_launcher
  */
 std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
                                     const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse,
-                                    int64_t H, int64_t cube_m, double scale, bool causal);
+                                    int64_t H, int64_t cube_m, double scale, bool causal, int64_t score);
 
 #endif // MORPHOTTENTION_DISPATCH_H

@@ -2,6 +2,7 @@
 #include "scores.cuh"
 
 #include <cfloat>
+#include <cstdint>
 
 /**
  * Forward kernel. Each block handles BR query rows of one head and walks over all key/value tiles, keeping
@@ -504,7 +505,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
         launch_forward<morph::SoftHamming>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
         return;
     }
-    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int>(score));
+    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
 }
 
 /**
@@ -571,5 +572,5 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                                             d_gate_k, dW_V, B, N, D, H, scale, stream);
         return;
     }
-    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int>(score));
+    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
 }
