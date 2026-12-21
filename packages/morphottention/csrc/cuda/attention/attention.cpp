@@ -35,7 +35,7 @@ static cudaStream_t current_stream(const int device) {
 
 std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
                                    const Tensor& W_V, const int64_t H, const int64_t cube_m, const double scale,
-                                   const bool causal) {
+                                   const bool causal, const int64_t score) {
     const int device = X.get_device_index();
     check(X, "X", device);
     check(W_phi, "W_phi", device);
@@ -70,14 +70,15 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
         static_cast<const __half*>(W_V.const_data_ptr()), static_cast<__half*>(out.mutable_data_ptr()),
         lse.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
         static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
-        current_stream(device));
+        static_cast<morph::ScoreKind>(score), current_stream(device));
 
     return {out, lse};
 }
 
 std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
                                     const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse,
-                                    const int64_t H, const int64_t cube_m, const double scale, const bool causal) {
+                                    const int64_t H, const int64_t cube_m, const double scale, const bool causal,
+                                    const int64_t score) {
     const int device = X.get_device_index();
     check(grad_out, "grad_out", device);
     check(X, "X", device);
@@ -127,7 +128,7 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
         dW_phi.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(), d_gate_k.mutable_data_ptr<float>(),
         dW_V.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
         static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
-        current_stream(device));
+        static_cast<morph::ScoreKind>(score), current_stream(device));
 
     return {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),
             torch::stable::to(d_gate_q, ScalarType::Half), torch::stable::to(d_gate_k, ScalarType::Half),

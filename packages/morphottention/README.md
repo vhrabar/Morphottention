@@ -37,6 +37,7 @@ pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 The package exposes an `nn.Module` (`MorphoAttention`), a functional entry point
 (`morpho_attention`), and the raw autograd bridge (`MorphoAttentionFunction`).
 All inputs must be CUDA tensors; the module defaults to `float16`.
+The kernels are built for `cube_m=64` and 64 values per head, so `dim` must be `64 * num_heads`.
 
 ### As an `nn.Module`
 
@@ -46,10 +47,11 @@ from morphottention import MorphoAttention
 
 attn = MorphoAttention(
     dim=256,  # model dimension D
-    num_heads=8,  # number of attention heads H
-    cube_m=16,  # hypercube width per head
+    num_heads=4,  # number of attention heads H
+    cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
+    score="soft_hamming",  # attention score
     device="cuda",
 )
 
@@ -69,10 +71,11 @@ out = morpho_attention(
     gate_q,
     gate_k,
     W_V,
-    num_heads=8,
-    cube_m=16,
+    num_heads=4,
+    cube_m=64,
     scale=1.0,
     causal=False,
+    score="soft_hamming",
 )
 ```
 
@@ -82,7 +85,7 @@ out = morpho_attention(
 import torch
 from morphottention import MorphoAttentionFunction
 
-B, N, D, H, cube_m = 2, 128, 256, 8, 16
+B, N, D, H, cube_m = 2, 128, 256, 4, 64
 
 x = torch.randn(B, N, D, dtype=torch.float16, device="cuda", requires_grad=True)
 W_phi = torch.randn(D, H * cube_m, dtype=torch.float16, device="cuda", requires_grad=True)
@@ -99,7 +102,8 @@ out = MorphoAttentionFunction.apply(
     H,
     cube_m,
     1.0,
-    False,  # num_heads, cube_m, scale, causal
+    False,
+    0,  # num_heads, cube_m, scale, causal, score (0 is soft Hamming)
 )  # (B, N, D)
 out.sum().backward()
 ```

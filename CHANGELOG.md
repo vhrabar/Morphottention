@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `score` argument on `MorphoAttention`, `morpho_attention` and the operators, to choose the attention score. `soft_hamming`, the score used so far, is the default and the only value for now.
+
 ## [0.3.1] - 2026-12-21
 
 ### Fixed

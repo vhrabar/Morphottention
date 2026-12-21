@@ -29,6 +29,8 @@ src = [
   "csrc/cuda/attention/attention.cpp",
   "csrc/cuda/attention/attention.cu",
   "csrc/cuda/attention/attention.cuh",
+  "csrc/cuda/attention/score_kind.h",
+  "csrc/cuda/attention/scores.cuh",
   "csrc/cuda/dispatch.h",
   "csrc/cuda/morfology/cube.cuh",
   "csrc/cuda/morfology/soft_morph.cuh",

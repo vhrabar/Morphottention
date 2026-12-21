@@ -1,6 +1,8 @@
 #ifndef MORPHOTTENTION_ATTENTION_CUH
 #define MORPHOTTENTION_ATTENTION_CUH
 
+#include "score_kind.h"
+
 #include <cuda_runtime.h>
 
 #include <cuda_fp16.h>
@@ -43,13 +45,14 @@ namespace impl = sm120;
  * @param cube_m     cube width per head, must match the build
  * @param head_dim_v value width per head, must match the build
  * @param scale      softmax scale
+ * @param score      score to use
  * @param stream     stream to launch on
- * @throws std::runtime_error on invalid arguments or if the device has too little shared memory
+ * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
  */
 void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
                                        const __half* W_V, __half* out, float* lse, const int B, const int N,
                                        const int D, const int H, const int cube_m, const int head_dim_v,
-                                       const float scale, cudaStream_t stream);
+                                       const float scale, const morph::ScoreKind score, cudaStream_t stream);
 
 /**
  * Checks the arguments and launches the backward kernel.
@@ -74,14 +77,15 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param cube_m     cube width per head, must match the build
  * @param head_dim_v value width per head, must match the build
  * @param scale      softmax scale
+ * @param score      score to use
  * @param stream     stream to launch on
- * @throws std::runtime_error on invalid arguments or if the device has too little shared memory
+ * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
  */
 void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi,
                                         const __half* gate_q, const __half* gate_k, const __half* W_V,
                                         const __half* out, const float* lse, float* dX, float* dW_phi, float* d_gate_q,
                                         float* d_gate_k, float* dW_V, const int B, const int N, const int D,
                                         const int H, const int cube_m, const int head_dim_v, const float scale,
-                                        cudaStream_t stream);
+                                        const morph::ScoreKind score, cudaStream_t stream);
 
 #endif // MORPHOTTENTION_ATTENTION_CUH

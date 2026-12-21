@@ -1,0 +1,17 @@
+#ifndef MORPHOTTENTION_SCORE_KIND_H
+#define MORPHOTTENTION_SCORE_KIND_H
+
+#include <cstdint>
+
+namespace morph {
+
+/**
+ * Scores the launchers can select.
+ */
+enum class ScoreKind : int64_t {
+    SoftHamming = 0 /**< morph::SoftHamming */
+};
+
+} // namespace morph
+
+#endif // MORPHOTTENTION_SCORE_KIND_H
