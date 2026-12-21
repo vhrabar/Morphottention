@@ -3,12 +3,13 @@
 
 
 ARG CUDA_VERSION=13.3.0
+ARG UBUNTU_VERSION=26.04
 ARG KERNEL_PKG=morphottention
 
 ###############################################################################
 # Builder
 ###############################################################################
-FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS builder
+FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS builder
 ARG KERNEL_PKG
 
 # install build ytool & clear space
@@ -39,7 +40,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # src + build
 COPY packages/${KERNEL_PKG}/CMakeLists.txt packages/${KERNEL_PKG}/
-COPY packages/${KERNEL_PKG}/README.md packages/${KERNEL_PKG}/LICENSE packages/${KERNEL_PKG}/
+COPY packages/${KERNEL_PKG}/README.md packages/${KERNEL_PKG}/LICENSE packages/${KERNEL_PKG}/THIRD_PARTY_NOTICES packages/${KERNEL_PKG}/
 COPY packages/${KERNEL_PKG}/csrc/ packages/${KERNEL_PKG}/csrc/
 COPY packages/${KERNEL_PKG}/torch-ext/ packages/${KERNEL_PKG}/torch-ext/
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -48,7 +49,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 ###############################################################################
 # Runtime
 ###############################################################################
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION} AS runtime
 ARG KERNEL_PKG
 
 # copy python from builder

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The Docker image builds again: `THIRD_PARTY_NOTICES` is copied into it, which the package build requires.
 ## [0.3.0] - 2026-12-20
 
 ### Added
