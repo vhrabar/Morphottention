@@ -452,20 +452,30 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
                                                                       xt_mem, s_mem, t_mem, q_rows, D, ldphi, ldv, tid);
 }
 
-void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
-                                       const __half* W_V, __half* out, float* lse, const int B, const int N,
-                                       const int D, const int H, const int cube_m, const int head_dim_v,
-                                       const float scale, cudaStream_t stream) {
-
-    STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
-    STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
-    STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    STD_TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD,
-                    "kernel built for fixed (cube_m, head_dim_v)");
-    STD_TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
-
-    const auto kernel =
-        morpho_attention_forward_kernel<morph::SoftHamming, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
+/**
+ * Launches the forward kernel for one score.
+ *
+ * @tparam Score score policy
+ * @param X        tokens [B, N, D]
+ * @param W_phi    cube projection [D, H * cube_m]
+ * @param gate_q   query gate [H, cube_m]
+ * @param gate_k   key gate [H, cube_m]
+ * @param W_V      value projection [D, H * head_dim_v]
+ * @param out      output [B, N, D]
+ * @param lse      log2 of the softmax denominators [B * H, N]
+ * @param B        batch size
+ * @param N        sequence length
+ * @param D        model dimension
+ * @param H        number of heads
+ * @param scale    softmax scale
+ * @param stream   stream to launch on
+ * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
+ */
+template <typename Score>
+static void launch_forward(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
+                           const __half* W_V, __half* out, float* lse, const int B, const int N, const int D,
+                           const int H, const float scale, cudaStream_t stream) {
+    const auto kernel = morpho_attention_forward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
     configure_kernel_smem(kernel, FwdSmem::BYTES, "forward_kernel");
 
@@ -477,23 +487,57 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
-void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi,
-                                        const __half* gate_q, const __half* gate_k, const __half* W_V,
-                                        const __half* out, const float* lse, float* dX, float* dW_phi, float* d_gate_q,
-                                        float* d_gate_k, float* dW_V, const int B, const int N, const int D,
-                                        const int H, const int cube_m, const int head_dim_v, const float scale,
-                                        cudaStream_t stream) {
+void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* gate_q, const __half* gate_k,
+                                       const __half* W_V, __half* out, float* lse, const int B, const int N,
+                                       const int D, const int H, const int cube_m, const int head_dim_v,
+                                       const float scale, const morph::ScoreKind score, cudaStream_t stream) {
 
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
     STD_TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD,
                     "kernel built for fixed (cube_m, head_dim_v)");
-    STD_TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
-    STD_TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
+    STD_TORCH_CHECK(X && W_phi && gate_q && gate_k && W_V && out && lse, "Null pointer");
 
-    const auto kernel =
-        morpho_attention_backward_kernel<morph::SoftHamming, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
+    switch (score) {
+    case morph::ScoreKind::SoftHamming:
+        launch_forward<morph::SoftHamming>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        return;
+    }
+    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int>(score));
+}
+
+/**
+ * Launches the backward kernel for one score. The arguments are checked by attention_backward_kernel_launcher.
+ *
+ * @tparam Score score policy
+ * @param grad_out gradient of the output [B, N, D]
+ * @param X        tokens [B, N, D]
+ * @param W_phi    cube projection [D, H * cube_m]
+ * @param gate_q   query gate [H, cube_m]
+ * @param gate_k   key gate [H, cube_m]
+ * @param W_V      value projection [D, H * head_dim_v]
+ * @param out      output of the forward kernel [B, N, D]
+ * @param lse      denominators of the forward kernel [B * H, N]
+ * @param dX       token gradient, added to [B, N, D]
+ * @param dW_phi   gradient of W_phi, added to [D, H * cube_m]
+ * @param d_gate_q gradient of gate_q, added to [H, cube_m]
+ * @param d_gate_k gradient of gate_k, added to [H, cube_m]
+ * @param dW_V     gradient of W_V, added to [D, H * head_dim_v]
+ * @param B        batch size
+ * @param N        sequence length
+ * @param D        model dimension
+ * @param H        number of heads
+ * @param scale    softmax scale
+ * @param stream   stream to launch on
+ * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
+ */
+template <typename Score>
+static void launch_backward(const __half* grad_out, const __half* X, const __half* W_phi, const __half* gate_q,
+                            const __half* gate_k, const __half* W_V, const __half* out, const float* lse, float* dX,
+                            float* dW_phi, float* d_gate_q, float* d_gate_k, float* dW_V, const int B, const int N,
+                            const int D, const int H, const float scale, cudaStream_t stream) {
+    const auto kernel = morpho_attention_backward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
     configure_kernel_smem(kernel, BwdSmem::BYTES, "backward_kernel");
 
@@ -504,4 +548,28 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                                                     d_gate_q, d_gate_k, dW_V, B, N, D, H, scale);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi,
+                                        const __half* gate_q, const __half* gate_k, const __half* W_V,
+                                        const __half* out, const float* lse, float* dX, float* dW_phi, float* d_gate_q,
+                                        float* d_gate_k, float* dW_V, const int B, const int N, const int D,
+                                        const int H, const int cube_m, const int head_dim_v, const float scale,
+                                        const morph::ScoreKind score, cudaStream_t stream) {
+
+    STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
+    STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
+    STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
+    STD_TORCH_CHECK(cube_m == CUBE_M_FWD && head_dim_v == HEAD_DIM_V_FWD,
+                    "kernel built for fixed (cube_m, head_dim_v)");
+    STD_TORCH_CHECK(grad_out && X && W_phi && gate_q && gate_k && W_V && out && lse, "Null input pointer");
+    STD_TORCH_CHECK(dX && dW_phi && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
+
+    switch (score) {
+    case morph::ScoreKind::SoftHamming:
+        launch_backward<morph::SoftHamming>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi, d_gate_q,
+                                            d_gate_k, dW_V, B, N, D, H, scale, stream);
+        return;
+    }
+    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int>(score));
 }
