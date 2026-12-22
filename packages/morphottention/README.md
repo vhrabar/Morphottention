@@ -51,7 +51,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score: "soft_hamming", "shared" or "separate"
+    score="soft_hamming",  # attention score: "soft_hamming", "product_jaccard", "shared" or "separate"
     device="cuda",
 )
 
@@ -65,10 +65,13 @@ out.sum().backward()
 | `score`                  | Meaning                                                | Query and key projections                 |
 |--------------------------|--------------------------------------------------------|-------------------------------------------|
 | `soft_hamming` (default) | negative weighted soft Hamming distance                | both `W_phi`, followed by a sigmoid       |
+| `product_jaccard`        | weighted Jaccard similarity, at most 1                 | both `W_phi`, followed by a sigmoid       |
 | `shared`                 | weighted dot product                                   | both `W_phi`                              |
 | `separate`               | weighted dot product                                   | `W_phi` for queries and `W_k` for keys    |
 
 With `score="separate"` the module creates and trains `W_k` itself. For the usual dot product scaling, set `scale=cube_m**-0.5`.
+
+With `score="product_jaccard"` the module keeps its weights positive with a softplus on both gates, and learns the scale per head, starting at `scale`. It needs a larger scale than the others.
 
 ### Functional form
 
@@ -113,7 +116,7 @@ out = MorphoAttentionFunction.apply(
     cube_m,
     1.0,
     False,
-    0,  # num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared)
+    0,  # num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared, 2 is separate, 3 is product Jaccard)
 )  # (B, N, D)
 out.sum().backward()
 ```
@@ -124,6 +127,8 @@ out.sum().backward()
 The separate score also needs `W_k`, with the same shape as `W_phi`. Pass it as `W_k=` to
 `morpho_attention`, or as the last argument of `MorphoAttentionFunction.apply` after score `2`.
 Other scores reject it.
+
+For product Jaccard (score `3`), pass positive gates. It also takes an optional `scales`, a `float32` tensor of shape `(H,)` that multiplies `scale` in each head: as `scales=` to `morpho_attention`, or after `W_k` in `MorphoAttentionFunction.apply`.
 
 ## Building from source
 
