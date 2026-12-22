@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - `score` argument on `MorphoAttention`, `morpho_attention` and the operators, to choose the attention score. `soft_hamming`, the score used so far, is the default.
@@ -88,7 +90,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Initial release: Mathematical Morphology-based self-attention module for PyTorch with a Flash-style fused CUDA forward kernel, exposed through the MorphoAttention` module and `morpho_attention` functional entry point.
 
-[Unreleased]: https://github.com/vhrabar/morphottention/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/vhrabar/morphottention/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/vhrabar/morphottention/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/vhrabar/morphottention/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/vhrabar/morphottention/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/vhrabar/morphottention/compare/v0.2.0...v0.2.1
