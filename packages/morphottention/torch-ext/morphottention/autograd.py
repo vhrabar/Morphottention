@@ -153,6 +153,7 @@ class MorphoAttention(nn.Module):
     :param causal: whether to apply causal masking.
     :param mask_diag: whether to keep tokens from attending to themselves. A token with nothing left to attend to outputs 0.
     :param score: name of the attention score, one of ``SCORES``.
+    :param dtype: type of the weights. The kernels always compute in fp16. Use fp32 to train with a ``GradScaler``, which rejects fp16 weights.
     """
 
     def __init__(
@@ -211,10 +212,9 @@ class MorphoAttention(nn.Module):
         gate_q, gate_k, scales = self.gate_q, self.gate_k, None
         if self.score in POSITIVE:
             gate_q, gate_k = nn.functional.softplus(gate_q), nn.functional.softplus(gate_k)
-        gate_q, gate_k = _kernel_gates(self.score, gate_q, gate_k)
         if self.log_scale is not None:
             scales = self.log_scale.float().exp()
-        return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
+        return morpho_attention(
             x,
             self.W_phi,
             gate_q,
@@ -222,12 +222,12 @@ class MorphoAttention(nn.Module):
             self.W_V,
             self.num_heads,
             self.cube_m,
-            self.scale,
-            self.causal,
-            _score_id(self.score),
-            self.W_k,
-            scales,
-            self.mask_diag,
+            scale=self.scale,
+            causal=self.causal,
+            score=self.score,
+            W_k=self.W_k,
+            scales=scales,
+            mask_diag=self.mask_diag,
         )
 
 
@@ -249,10 +249,26 @@ def morpho_attention(
 ) -> torch.Tensor:
     """
     Apply the Morphottention attention mechanism with autograd support.
+    Inputs of other types are cast to fp16 for the kernels, and their gradients come back in the original type.
     :param: x: input activations of shape (B, N, D) on a CUDA device.
-    :returns: the attention output, differentiable w.r.t. ``x``.
+    :returns: the attention output in the type of ``x``, differentiable w.r.t. ``x``.
     """
     gate_q, gate_k = _kernel_gates(score, gate_q, gate_k)
-    return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k, scales, mask_diag
+    # The kernels only take fp16. The casts come last, because autocast computes the softplus of the gates in fp32.
+    half = torch.float16
+    out: torch.Tensor = MorphoAttentionFunction.apply(  # type: ignore[no-untyped-call]
+        x.to(half),
+        W_phi.to(half),
+        gate_q.to(half),
+        gate_k.to(half),
+        W_V.to(half),
+        num_heads,
+        cube_m,
+        scale,
+        causal,
+        _score_id(score),
+        W_k.to(half) if W_k is not None else None,
+        scales,
+        mask_diag,
     )
+    return out.to(x.dtype)

@@ -32,7 +32,14 @@ class MultiHeadSelfAttention(nn.Module):
         self.score = score if score is not None else "soft_hamming"
 
         self.attn = MorphoAttention(
-            dim, num_heads, cube_m, scale=self.scale, causal=causal, mask_diag=mask_diag, score=self.score
+            dim,
+            num_heads,
+            cube_m,
+            scale=self.scale,
+            causal=causal,
+            mask_diag=mask_diag,
+            score=self.score,
+            dtype=torch.float32,
         )
         self.proj = nn.Linear(dim, dim)
         self.dropout = nn.Dropout(dropout)
@@ -41,7 +48,5 @@ class MultiHeadSelfAttention(nn.Module):
     def forward(
         self, x: torch.Tensor, k: torch.Tensor, v: torch.Tensor, attn_bias: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, None]:
-        orig_dtype = x.dtype
-        out = self.attn(x.to(torch.float16)).to(orig_dtype)
-        out = self.proj(out)
+        out = self.proj(self.attn(x))
         return cast(torch.Tensor, self.dropout(out)), None

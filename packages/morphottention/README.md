@@ -34,9 +34,9 @@ pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 
 ## Usage
 
-The package exposes an `nn.Module` (`MorphoAttention`), a functional entry point
-(`morpho_attention`), and the raw autograd bridge (`MorphoAttentionFunction`).
+The package exposes an `nn.Module` (`MorphoAttention`), a functional entry point (`morpho_attention`), and the raw autograd bridge (`MorphoAttentionFunction`).
 All inputs must be CUDA tensors; the module defaults to `float16`.
+To train with autocast and a `GradScaler`, pass `dtype=torch.float32`: the weights stay `float32`, and only the kernels compute in `float16`.
 The kernels are built for `cube_m=64` and 64 values per head, so `dim` must be `64 * num_heads`.
 
 ### As an `nn.Module`
@@ -51,7 +51,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    mask_diag=False,        # keep tokens from attending to themselves
+    mask_diag=False,  # keep tokens from attending to themselves
     score="soft_hamming",  # attention score: "soft_hamming", "product_jaccard", "weighted_l1", "minmax_jaccard", "shared" or "separate"
     device="cuda",
 )
@@ -122,7 +122,7 @@ out = MorphoAttentionFunction.apply(
     cube_m,
     1.0,
     False,
-    0,# num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared, 2 is separate, 3 is product Jaccard, 4 is weighted L1, 5 is min/max Jaccard)
+    0,  # num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared, 2 is separate, 3 is product Jaccard, 4 is weighted L1, 5 is min/max Jaccard)
 )  # (B, N, D)
 out.sum().backward()
 ```

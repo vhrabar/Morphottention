@@ -43,6 +43,7 @@ pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 ## Usage
 
 Drop-in self-attention module. Inputs must be CUDA tensors; the module defaults to `float16`.
+To train with autocast and a `GradScaler`, pass `dtype=torch.float32`: the weights stay `float32`, and only the kernels compute in `float16`.
 The kernels are built for `cube_m=64` and 64 values per head, so `dim` must be `64 * num_heads`.
 
 ```python

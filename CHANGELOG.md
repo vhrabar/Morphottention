@@ -18,9 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 
 - `mask_diag` runtime argument for token self-attending instead of the compile-time flag
+
 ### Fixed
 
 - `causal=True` is no longer overrriden by the compile time option.
+- `MorphoAttention` and `morpho_attention` accept `float32` weights and inputs, so models can train with a `GradScaler`. The default is still `float16`.
 
 ## [0.3.1] - 2026-12-21
 
