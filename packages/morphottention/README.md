@@ -51,7 +51,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score, or "shared"
+    score="soft_hamming",  # attention score: "soft_hamming", "shared" or "separate"
     device="cuda",
 )
 
@@ -66,8 +66,9 @@ out.sum().backward()
 |--------------------------|--------------------------------------------------------|-------------------------------------------|
 | `soft_hamming` (default) | negative weighted soft Hamming distance                | both `W_phi`, followed by a sigmoid       |
 | `shared`                 | weighted dot product                                   | both `W_phi`                              |
+| `separate`               | weighted dot product                                   | `W_phi` for queries and `W_k` for keys    |
 
-For the usual dot product scaling, set `scale=cube_m**-0.5`.
+With `score="separate"` the module creates and trains `W_k` itself. For the usual dot product scaling, set `scale=cube_m**-0.5`.
 
 ### Functional form
 
@@ -119,6 +120,10 @@ out.sum().backward()
 
 `W_phi` has shape `(D, H * cube_m)`, `W_V` has shape `(D, D)`, and `gate_q` /
 `gate_k` each have shape `(H, cube_m)`.
+
+The separate score also needs `W_k`, with the same shape as `W_phi`. Pass it as `W_k=` to
+`morpho_attention`, or as the last argument of `MorphoAttentionFunction.apply` after score `2`.
+Other scores reject it.
 
 ## Building from source
 

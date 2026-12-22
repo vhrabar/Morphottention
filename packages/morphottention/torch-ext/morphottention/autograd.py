@@ -15,7 +15,7 @@ except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
 # Score names and their operator values,
-SCORES = {"soft_hamming": 0, "shared": 1}
+SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2}
 
 
 def _score_id(score: str) -> int:
@@ -39,6 +39,7 @@ def _morpho_forward_fake(
     scale: float,
     causal: bool,
     score: int = 0,
+    W_k: torch.Tensor | None = None,
 ) -> list[torch.Tensor]:
     B, N, _D = X.shape
     out = torch.empty_like(X)
@@ -65,14 +66,15 @@ class MorphoAttentionFunction(torch.autograd.Function):
         scale: float,
         causal: bool,
         score: int = 0,
+        W_k: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if not x.is_cuda:
             raise ValueError("MorphoAttention expects a CUDA tensor")
 
         x = x.contiguous()
-        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score)
+        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score, W_k)
 
-        ctx.save_for_backward(x, W_phi, gate_q, gate_k, W_V, out, lse)
+        ctx.save_for_backward(x, W_phi, gate_q, gate_k, W_V, out, lse, W_k)  # pyrefly: ignore[bad-argument-type]
         ctx.H = H  # type: ignore[attr-defined]
         ctx.cube_m = cube_m  # type: ignore[attr-defined]
         ctx.scale = scale  # type: ignore[attr-defined]
@@ -86,10 +88,10 @@ class MorphoAttentionFunction(torch.autograd.Function):
         ctx: torch.autograd.function.FunctionCtx,
         grad_out: torch.Tensor,
     ) -> tuple[torch.Tensor | None, ...]:
-        x, W_phi, gate_q, gate_k, W_V, out, lse = ctx.saved_tensors  # type: ignore[attr-defined]
+        x, W_phi, gate_q, gate_k, W_V, out, lse, W_k = ctx.saved_tensors  # type: ignore[attr-defined]
 
         grad_out = grad_out.contiguous()
-        dX, dW_phi, d_gate_q, d_gate_k, dW_V = ops.backward(
+        dX, dW_phi, d_gate_q, d_gate_k, dW_V, *dW_k = ops.backward(
             grad_out,
             x,
             W_phi,
@@ -103,9 +105,10 @@ class MorphoAttentionFunction(torch.autograd.Function):
             ctx.scale,  # type: ignore[attr-defined]
             ctx.causal,  # type: ignore[attr-defined]
             ctx.score,  # type: ignore[attr-defined]
+            W_k,
         )
 
-        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None
+        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None, dW_k[0] if dW_k else None
 
 
 class MorphoAttention(nn.Module):
@@ -145,6 +148,7 @@ class MorphoAttention(nn.Module):
 
         head_dim_v = dim // num_heads
         self.W_phi = nn.Parameter(torch.empty(dim, num_heads * cube_m, dtype=dtype, device=device))
+        self.W_k = nn.Parameter(torch.empty_like(self.W_phi)) if score == "separate" else None
         self.gate_q = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))
         self.gate_k = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))
         self.W_V = nn.Parameter(torch.empty(dim, num_heads * head_dim_v, dtype=dtype, device=device))
@@ -155,6 +159,10 @@ class MorphoAttention(nn.Module):
         with torch.no_grad():
             for w in (self.W_phi, self.W_V):
                 w.copy_(torch.empty(w.shape, dtype=torch.float32, device=w.device).normal_(0.0, std))
+            if self.W_k is not None:
+                self.W_k.copy_(
+                    torch.empty(self.W_k.shape, dtype=torch.float32, device=self.W_k.device).normal_(0.0, std)
+                )
             self.gate_q.fill_(1.0)
             self.gate_k.fill_(1.0)
 
@@ -171,6 +179,7 @@ class MorphoAttention(nn.Module):
             self.scale,
             self.causal,
             _score_id(self.score),
+            self.W_k,
         )
 
 
@@ -186,6 +195,7 @@ def morpho_attention(
     scale: float = 1.0,
     causal: bool = False,
     score: str = "soft_hamming",
+    W_k: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Apply the Morphottention attention mechanism with autograd support.
@@ -193,5 +203,5 @@ def morpho_attention(
     :returns: the attention output, differentiable w.r.t. ``x``.
     """
     return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score)
+        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k
     )

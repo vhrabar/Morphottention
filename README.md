@@ -55,7 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score, or "shared"
+    score="soft_hamming",  # attention score: "soft_hamming", "shared" or "separate"
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -80,7 +80,7 @@ For one head, with $N$ tokens, model dimension $D$, `cube_m` $= m$ and $d$ value
 ```math
 \begin{aligned}
 X &\in \mathbb{R}^{N \times D} && \text{tokens, one per row} \\
-W_\phi &\in \mathbb{R}^{D \times m} && \text{query and key projection} \\
+W_\phi, W_k &\in \mathbb{R}^{D \times m} && \text{query and key projections} \\
 W_V &\in \mathbb{R}^{D \times d} && \text{value projection} \\
 Q, K &\in \mathbb{R}^{N \times m} && \text{queries and keys} \\
 w &\in \mathbb{R}^{m} && \text{learned feature weights}, \quad \Lambda = \mathrm{diag}(w) \\
@@ -117,6 +117,22 @@ The score is their weighted dot product:
 ```math
 S = s \, Q \Lambda K^\top
 ```
+
+### Separate dot product
+
+`score="separate"`. Queries and keys have their own projections:
+
+```math
+Q = X W_\phi, \qquad K = X W_k
+```
+
+The score is their weighted dot product:
+
+```math
+S = s \, Q \Lambda K^\top
+```
+
+With `scale=cube_m**-0.5` and all feature weights at 1, this is standard attention.
 
 ## Building from source
 
