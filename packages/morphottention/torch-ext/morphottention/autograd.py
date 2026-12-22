@@ -15,7 +15,7 @@ except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
 # Score names and their operator values,
-SCORES = {"soft_hamming": 0}
+SCORES = {"soft_hamming": 0, "shared": 1}
 
 
 def _score_id(score: str) -> int:

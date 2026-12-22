@@ -504,6 +504,9 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
     case morph::ScoreKind::SoftHamming:
         launch_forward<morph::SoftHamming>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
         return;
+    case morph::ScoreKind::Shared:
+        launch_forward<morph::Shared>(X, W_phi, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
 }
@@ -570,6 +573,10 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     case morph::ScoreKind::SoftHamming:
         launch_backward<morph::SoftHamming>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi, d_gate_q,
                                             d_gate_k, dW_V, B, N, D, H, scale, stream);
+        return;
+    case morph::ScoreKind::Shared:
+        launch_backward<morph::Shared>(grad_out, X, W_phi, gate_q, gate_k, W_V, out, lse, dX, dW_phi, d_gate_q,
+                                       d_gate_k, dW_V, B, N, D, H, scale, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
