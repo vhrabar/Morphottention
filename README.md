@@ -55,7 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score, or "separate"
+    score="soft_hamming",  # attention score: "soft_hamming", "shared" or "separate"
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -102,6 +102,20 @@ The score is the negative of their weighted soft Hamming distance:
 
 ```math
 S = -s \left( Q w \mathbf{1}^\top + \mathbf{1} (K w)^\top - 2 \, Q \Lambda K^\top \right)
+```
+
+### Shared dot product
+
+`score="shared"`. Queries and keys share one projection, with no sigmoid:
+
+```math
+Q = K = X W_\phi
+```
+
+The score is their weighted dot product:
+
+```math
+S = s \, Q \Lambda K^\top
 ```
 
 ### Separate dot product
