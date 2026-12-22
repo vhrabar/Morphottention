@@ -9,9 +9,10 @@ namespace morph {
  * Scores the launchers can select.
  */
 enum class ScoreKind : int64_t {
-    SoftHamming = 0, /**< morph::SoftHamming */
-    Shared = 1,      /**< morph::Shared */
-    Separate = 2     /**< morph::Separate */
+    SoftHamming = 0,    /**< morph::SoftHamming */
+    Shared = 1,         /**< morph::Shared */
+    Separate = 2,       /**< morph::Separate */
+    ProductJaccard = 3, /**< morph::ProductJaccard */
 };
 
 } // namespace morph
