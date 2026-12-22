@@ -4,7 +4,7 @@
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.13-ee4c2c?style=for-the-badge&logo=pytorch)
 ![CUDA](https://img.shields.io/badge/cuda-13-76b900?style=for-the-badge&logo=nvidia)
 [![PyPI Version](https://img.shields.io/pypi/v/morphottention?style=for-the-badge&logo=pypi&logoColor=orange)](https://pypi.org/project/morphottention/)
-![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge&logo=opensourceinitiative)
+[![License: MIT AND BSD-3-Clause](https://img.shields.io/badge/license-MIT%20AND%20BSD--3--Clause-blue?style=for-the-badge)](#license)
 
 
 Mathematical Morphology-based self-attention module for PyTorch (CUDA) using Flash-style kernel fusion.
@@ -25,8 +25,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cu132
 pip install morphottention
 ```
 
-One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI,
-so it also loads on later torch releases than the one it was built with.
+One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI, so it also loads on later torch releases than the one it was built with.
 
 | Platform                | Torch                                      | GPU compute capability         |
 |-------------------------|--------------------------------------------|--------------------------------|
@@ -61,15 +60,17 @@ import torch
 from morphottention import MorphoAttention
 
 attn = MorphoAttention(
-    dim=256,  # model dimension D
-    num_heads=4,  # number of attention heads H
-    cube_m=64,  # hypercube width per head (<=128)
-    scale=1.0,  # softmax temperature
-    causal=False,  # causal masking flag
-    mask_diag=False,  # keep tokens from attending to themselves
-    score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate", "product_jaccard", "minmax_jaccard", or "weighted_l1"
-    device="cuda",
+    dim=256,               # model dimension D, a multiple of num_heads
+    num_heads=4,           # number of attention heads H
+    cube_m=64,             # hypercube width per head, from 1 to 128
+    scale=1.0,             # factor on the scores before the softmax, larger is sharper
+    causal=False,          # True: tokens only attend to themselves and earlier tokens
+    mask_diag=False,       # True: tokens do not attend to themselves
+    score="soft_hamming",  # or "product_jaccard", "minmax_jaccard", "weighted_l1", "shared", "separate"
+    dtype=torch.float16,   # type of the weights, torch.float32 to train with a GradScaler
+    device="cuda",         # the kernels need an NVIDIA GPU
 )
+
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
 out = attn(x)  # (B, N, D)
 out.sum().backward()
@@ -116,6 +117,22 @@ The score is the negative of their weighted soft Hamming distance:
 S = -s \left( Q w \mathbf{1}^\top + \mathbf{1} (K w)^\top - 2 \, Q \Lambda K^\top \right)
 ```
 
+### Weighted L1
+
+`score="weighted_l1"`. Queries and keys share one projection into the unit hypercube:
+
+```math
+Q = K = \sigma(X W_\phi)
+```
+
+The score is the negative of their weighted L1 distance:
+
+```math
+L = \sum_{c=1}^{m} w_c \left\lvert Q_{:,c} \mathbf{1}^\top - \mathbf{1} K_{:,c}^\top \right\rvert, \qquad S = -s \, L
+```
+
+$Q_{:,c}$ and $K_{:,c}$ are the columns of feature $c$, and the absolute value is taken elementwise. The feature weights are kept positive.
+
 ### Product Jaccard
 
 `score="product_jaccard"`. Queries and keys share one projection into the unit hypercube:
@@ -149,24 +166,6 @@ T = Q w \mathbf{1}^\top + \mathbf{1} (K w)^\top, \qquad S = s \left( T - L \righ
 Due to $\min(a, b) = \tfrac{1}{2}(a + b - \lvert a - b \rvert)$ and $\max(a, b) = \tfrac{1}{2}(a + b + \lvert a - b \rvert)$, where the factors $\tfrac{1}{2}$ cancel.
 
 The similarity is 1 for equal tokens. The feature weights are kept positive, and $s$ is learned per head, starting at `scale`. Like product Jaccard, it needs a larger scale than the other scores.
-
-
-### Weighted L1
-
-`score="weighted_l1"`. Queries and keys share one projection into the unit hypercube:
-
-```math
-Q = K = \sigma(X W_\phi)
-```
-
-The score is the negative of their weighted L1 distance:
-
-```math
-L = \sum_{c=1}^{m} w_c \left\lvert Q_{:,c} \mathbf{1}^\top - \mathbf{1} K_{:,c}^\top \right\rvert, \qquad S = -s \, L
-```
-
-$Q_{:,c}$ and $K_{:,c}$ are the columns of feature $c$, and the absolute value is taken elementwise. The feature weights are kept positive.
-
 
 ### Shared dot product
 
