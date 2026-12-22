@@ -4,91 +4,12 @@
 /** log2(e), turns natural exponents into base 2. */
 static constexpr float LOG2E = 1.44269504088896340736f;
 
-#ifndef KERNEL_BLOCK_SIZE
-/** Build flag for BLOCK_SIZE. */
-#define KERNEL_BLOCK_SIZE 512
-#endif
-
-/** Threads per block. The kernels pass it to __launch_bounds__, which limits their registers to what a block has. */
-constexpr int BLOCK_SIZE = KERNEL_BLOCK_SIZE;
-/** Warps per block. */
-constexpr int WARPS = BLOCK_SIZE / 32;
-
 /** Rows of a tensor core tile. */
 static constexpr int WM = 16;
 /** Columns of a tensor core tile. */
 static constexpr int WN = 16;
 /** Inner dimension of a tensor core tile. */
 static constexpr int WK = 16;
-
-#ifndef KERNEL_BR_FWD
-/** Build flag for BR_FWD. */
-#define KERNEL_BR_FWD 64
-#endif
-
-#ifndef KERNEL_BC_FWD
-/** Build flag for BC_FWD. */
-#define KERNEL_BC_FWD 64
-#endif
-
-/** Query rows per block in the forward kernel. */
-constexpr int BR_FWD = KERNEL_BR_FWD;
-/** Key/value rows per tile in the forward kernel. */
-constexpr int BC_FWD = KERNEL_BC_FWD;
-
-#ifndef KERNEL_CUBE_M
-/** Build flag for CUBE_M_FWD. */
-#define KERNEL_CUBE_M 64
-#endif
-
-#ifndef KERNEL_HEAD_DIM_V
-/** Build flag for HEAD_DIM_V_FWD. */
-#define KERNEL_HEAD_DIM_V 64
-#endif
-
-/** Cube width per head, used by both kernels. */
-constexpr int CUBE_M_FWD = KERNEL_CUBE_M;
-/** Value width per head, used by both kernels. */
-constexpr int HEAD_DIM_V_FWD = KERNEL_HEAD_DIM_V;
-
-/** Rows of the forward score tile. */
-constexpr int TILE_M_FWD = BR_FWD;
-/** Columns of the forward score tile. */
-constexpr int TILE_N_FWD = BC_FWD;
-
-#ifndef KERNEL_BR_BWD
-/** Build flag for BR_BWD. */
-#define KERNEL_BR_BWD 64
-#endif
-
-#ifndef KERNEL_BC_BWD
-/** Build flag for BC_BWD. */
-#define KERNEL_BC_BWD 64
-#endif
-
-/** Query rows per block in the backward kernel. */
-constexpr int BR_BWD = KERNEL_BR_BWD;
-/** Key/value rows per tile in the backward kernel. */
-constexpr int BC_BWD = KERNEL_BC_BWD;
-/** Rows of the backward score tile. */
-constexpr int TILE_M_BWD = BR_BWD;
-/** Columns of the backward score tile. */
-constexpr int TILE_N_BWD = BC_BWD;
-
-#ifndef KERNEL_DC_FWD
-/** Build flag for DC_FWD. */
-#define KERNEL_DC_FWD 64
-#endif
-
-#ifndef KERNEL_DC_BWD
-/** Build flag for DC_BWD. */
-#define KERNEL_DC_BWD 64
-#endif
-
-/** Token features staged at a time in the forward kernel, so that shared memory does not grow with D. */
-constexpr int DC_FWD = KERNEL_DC_FWD;
-/** Token features staged at a time in the backward kernel. */
-constexpr int DC_BWD = KERNEL_DC_BWD;
 
 #ifndef KERNEL_SMEM_BUDGET
 /** Build flag for SMEM_BUDGET. */
@@ -98,27 +19,38 @@ constexpr int DC_BWD = KERNEL_DC_BWD;
 /** Shared memory limit per block in bytes. The default is what consumer Blackwell (sm_120) allows, 99 KiB. */
 constexpr int SMEM_BUDGET = KERNEL_SMEM_BUDGET;
 
-#ifndef MORPHO_CAUSAL
-/** Build flag for CAUSAL. */
-#define MORPHO_CAUSAL 0
-#endif
-/** Whether a token only attends to itself and earlier tokens. */
-constexpr bool CAUSAL = (MORPHO_CAUSAL != 0);
+/**
+ * Sizes of one kernel. Wider kernels need smaller tiles to stay within SMEM_BUDGET, and fewer threads to split them.
+ *
+ * @tparam CUBE    cube width per head
+ * @tparam VALUES  value width per head
+ * @tparam TILE    query rows per block, and key/value rows per tile
+ * @tparam CHUNK   token features staged at a time, so that shared memory does not grow with D
+ * @tparam THREADS threads per block
+ */
+template <int CUBE, int VALUES, int TILE, int CHUNK, int THREADS>
+struct KernelConfig {
+    static constexpr int CUBE_M = CUBE;        /**< cube width per head */
+    static constexpr int HEAD_DIM_V = VALUES;  /**< value width per head */
+    static constexpr int BR = TILE;            /**< query rows per block */
+    static constexpr int BC = TILE;            /**< key/value rows per tile */
+    static constexpr int DC = CHUNK;           /**< token features staged at a time */
+    static constexpr int BLOCK_SIZE = THREADS; /**< threads per block, passed to __launch_bounds__ */
+    static constexpr int WARPS = THREADS / 32; /**< warps per block */
 
-#ifndef MORPHO_MASK_DIAG
-/** Build flag for MASK_DIAG. */
-#define MORPHO_MASK_DIAG 0
-#endif
-/** Whether a token is kept from attending to itself. */
-constexpr bool MASK_DIAG = (MORPHO_MASK_DIAG != 0);
+    static_assert(CUBE % 16 == 0, "the cube width must be a multiple of 16 (K of GEMM-1)");
+    static_assert(VALUES % 16 == 0, "the value width must be a multiple of 16 (N of GEMM-2)");
+    static_assert(TILE % 32 == 0, "the tile must be a multiple of 32 (L1 pairs)");
+    static_assert(CHUNK % 16 == 0, "token chunks must align to the MMA atom");
+    static_assert(TILE % WARPS == 0, "query rows must split evenly across warps");
+    static_assert((TILE * TILE) % (WARPS * 16 * 8) == 0, "score tile does not partition evenly across warps");
+};
 
-static_assert(BR_FWD % 16 == 0, "BR_FWD must be %16 (MMA M)");
-static_assert(BC_FWD % 16 == 0, "BC_FWD must be %16 (it is K of GEMM-2)");
-static_assert(CUBE_M_FWD % 16 == 0, "CUBE_M must be %16 (K of GEMM-1)");
-static_assert(HEAD_DIM_V_FWD % 16 == 0, "HEAD_DIM_V must be %16 (N of GEMM-2)");
-static_assert(BR_BWD % 16 == 0 && BC_BWD % 16 == 0, "bwd tiles must align to MMA atom");
-static_assert(DC_FWD % 16 == 0 && DC_BWD % 16 == 0, "token chunks must align to MMA atom");
-static_assert(BR_FWD % WARPS == 0 && BR_BWD % WARPS == 0, "query rows must split evenly across warps");
-static_assert((BR_FWD * BC_FWD) % (WARPS * 16 * 8) == 0, "score tile does not partition evenly across warps");
+/** Kernels for a cube and values of up to 64. */
+using Config64x64 = KernelConfig<64, 64, 64, 64, 512>;
+/** Kernels for a cube of up to 128 and values of up to 64. */
+using Config128x64 = KernelConfig<128, 64, 32, 32, 256>;
+/** Kernels for a cube and values of up to 128. */
+using Config128x128 = KernelConfig<128, 128, 32, 32, 256>;
 
 #endif // MORPHOTTENTION_DECLARATIONS_CUH

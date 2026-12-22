@@ -30,6 +30,12 @@ class ModelConfig:
     window_size: int | None = None
     pruning_ratio: float = 0.5
     pruning_grid: int = 2
+    attention: str = "default"
+    cube_m: int | None = None
+    score: str | None = None
+    scale: float | None = None
+    causal: bool = False
+    mask_diag: bool = False
 
     @property
     def num_patches(self) -> int:

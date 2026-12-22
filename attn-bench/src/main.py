@@ -16,6 +16,21 @@ def main() -> None:
     parser.add_argument("--runtime", choices=sorted(RUNTIMES))
     parser.add_argument("--dataset", choices=DATASETS)
     parser.add_argument("--data-root", default=None, help="directory holding the datasets (default: ./data)")
+    parser.add_argument("--attention", choices=("default", "morpho"), default=None, help="attention implementation")
+    parser.add_argument(
+        "--score", default=None, help="Morphottention score, e.g. shared or weighted_l1, implies --attention morpho"
+    )
+    parser.add_argument("--cube-m", type=int, default=None, help="Morphottention cube width per head, 1 to 128")
+    parser.add_argument("--scale", type=float, default=None, help="Morphottention softmax scale")
+    parser.add_argument(
+        "--causal", action=argparse.BooleanOptionalAction, default=None, help="only attend to earlier tokens"
+    )
+    parser.add_argument(
+        "--mask-diag",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="keep tokens from attending to themselves",
+    )
     args = parser.parse_args()
 
     runtime = apply_overrides(resolve_runtime(args), args)
@@ -31,6 +46,7 @@ def main() -> None:
         print("GPU error!")
         exit(1)
 
+    print(f"Attention: {runtime.model.attention}")
     model = build_model(runtime)
     model.to(device)
 

@@ -22,6 +22,7 @@ dev = [
     "pyrefly",
     "prek",
     "scikit-build-core==1.2.1",
+    "kernelkit-pytorch==0.0.2",
     "cmake",
     "ninja",
 ]
@@ -60,6 +61,7 @@ ignore = [
 known-first-party = ["morphottention"]
 
 [tool.ruff.format]
+exclude               = ["*.md"]
 quote-style           = "double"
 indent-style          = "space"
 docstring-code-format = true

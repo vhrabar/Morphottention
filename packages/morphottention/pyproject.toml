@@ -1,6 +1,6 @@
 [project]
 name = "morphottention"
-version = "0.3.1"
+version = "0.4.0"
 description = "Mathematical Morphology-based self-attention module for PyTorch (CUDA) using Flash-style kernel fusion."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -65,12 +65,12 @@ torch = { index = "pytorch" }
 
 
 [build-system]
-requires = ["scikit-build-core==1.2.1"]
+requires = ["scikit-build-core==1.2.1", "kernelkit-pytorch==0.0.2"]
 build-backend = "scikit_build_core.build"
 
 
 [dependency-groups]
-build = ["scikit-build-core==1.2.1", "cmake", "ninja"]
+build = ["scikit-build-core==1.2.1", "kernelkit-pytorch==0.0.2", "cmake", "ninja"]
 
 
 

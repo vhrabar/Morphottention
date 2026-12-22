@@ -1,4 +1,4 @@
-from typing import Any, override
+from typing import override
 
 import torch
 from torch import nn
@@ -9,13 +9,28 @@ class MultiHeadSelfAttention(nn.Module):
     Default PyTorch implementation of Multi-Head Self-Attention
     """
 
-    def __init__(self, dim: int, num_heads: int, dropout: float = 0.0, **_: Any) -> None:
+    def __init__(
+        self,
+        dim: int,
+        num_heads: int,
+        dropout: float = 0.0,
+        *,
+        cube_m: int | None = None,
+        score: str | None = None,
+        scale: float | None = None,
+        causal: bool = False,
+        mask_diag: bool = False,
+    ) -> None:
         super().__init__()
+        if cube_m is not None or score is not None or scale is not None:
+            raise ValueError("cube_m, score and scale only apply to Morphottention, use --attention morpho")
         self.name = "attention"
 
         self.num_heads = num_heads
         self.head_dim = dim // num_heads
         self.scale = self.head_dim**-0.5
+        self.causal = causal
+        self.mask_diag = mask_diag
 
         self.qkv = nn.Linear(dim, dim * 3, bias=False)
         self.proj = nn.Linear(dim, dim)
@@ -42,8 +57,16 @@ class MultiHeadSelfAttention(nn.Module):
         if attn_bias is not None:
             attn = attn + attn_bias.view(B, 1, 1, N)
 
-        # Softmax
-        attn = torch.softmax(attn, dim=-1)
+        # Softmax. Masked entries become 0, also in rows where everything is masked.
+        if self.causal or self.mask_diag:
+            mask = torch.zeros(N, N, dtype=torch.bool, device=attn.device)
+            if self.causal:
+                mask |= torch.ones_like(mask).triu(1)
+            if self.mask_diag:
+                mask.fill_diagonal_(True)
+            attn = torch.softmax(attn.masked_fill(mask, -torch.inf), dim=-1).masked_fill(mask, 0.0)
+        else:
+            attn = torch.softmax(attn, dim=-1)
         attn = self.dropout(attn)
 
         out = attn @ v
