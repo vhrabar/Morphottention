@@ -361,6 +361,22 @@ wheels = [
 ]
 
 [[package]]
+name = "kernelkit-pytorch"
+version = "0.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "torch" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ff/ef/031c8d0e217dcedc8e2b5ba20029c93638af047d84216d10623926e71dbe/kernelkit_pytorch-0.0.2.tar.gz", hash = "sha256:ded6ac16d3488e8905a6ba798751b457cc95da2418ff1054b72c9e496ef1ba08", size = 46215, upload-time = "2026-12-22T16:29:13.811Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/83/2c/7d20b0c2d38745aee88dd4fc240fca9dbf7f701fa62b2bd6d3c80f0b233d/kernelkit_pytorch-0.0.2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:8f8a89a18f3a4d7146bf993952392b0bde00f18b6e62b9b19bbc8016cc57f146", size = 38042, upload-time = "2026-12-22T16:29:07.729Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/77/a6099d6d27527c549be5945b0eb6b7e0369c68a5134f570b4805542c182c/kernelkit_pytorch-0.0.2-py3-none-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4778d33724c415e172ae7049023b0febb051b2922361bd3e554536dc0fa9de7e", size = 362533, upload-time = "2026-12-22T16:29:08.766Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/34/f29c059179099f0699b3680a16f3b37eb078f22cbb1ff6fc66de0827c32f/kernelkit_pytorch-0.0.2-py3-none-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:aa7c16c5169105c4fbd69c1364cc646723d8a1811238e5990c991763acdc610b", size = 493495, upload-time = "2026-12-22T16:29:09.992Z" },
+    { url = "https://files.pythonhosted.org/packages/be/db/37e3a5b9596779a278e52f3d75b78c11d6ee4485398c1a8dbfe70df48f7d/kernelkit_pytorch-0.0.2-py3-none-win_amd64.whl", hash = "sha256:542294aa9c641998f4d61756785b3b9092bd5036b8e4c5cdf0584311733b89bd", size = 330499, upload-time = "2026-12-22T16:29:11.34Z" },
+    { url = "https://files.pythonhosted.org/packages/73/ec/aeff7a666ea3aa93342779d5cabdb71993fe71dde00cd16a413118d6f006/kernelkit_pytorch-0.0.2-py3-none-win_arm64.whl", hash = "sha256:8525e9a2bb2de17e2dd6aa1ec80424e516f99fe6c8434eb3918e4b39cf737484", size = 191222, upload-time = "2026-12-22T16:29:12.618Z" },
+]
+
+[[package]]
 name = "markupsafe"
 version = "3.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -449,6 +465,7 @@ dependencies = [
 [package.dev-dependencies]
 build = [
     { name = "cmake" },
+    { name = "kernelkit-pytorch" },
     { name = "ninja" },
     { name = "scikit-build-core" },
 ]
@@ -459,6 +476,7 @@ requires-dist = [{ name = "torch", specifier = ">=2.13", index = "https://downlo
 [package.metadata.requires-dev]
 build = [
     { name = "cmake" },
+    { name = "kernelkit-pytorch", specifier = "==0.0.2" },
     { name = "ninja" },
     { name = "scikit-build-core", specifier = "==1.2.1" },
 ]
@@ -498,6 +516,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "cmake" },
+    { name = "kernelkit-pytorch" },
     { name = "ninja" },
     { name = "prek" },
     { name = "pyrefly" },
@@ -516,6 +535,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "cmake" },
+    { name = "kernelkit-pytorch", specifier = "==0.0.2" },
     { name = "ninja" },
     { name = "prek" },
     { name = "pyrefly" },

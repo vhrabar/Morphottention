@@ -54,6 +54,19 @@
         "type": "github"
       }
     },
+    "kernelkit": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1667997441,
+        "narHash": "sha256-1ZSWTmyGyldkDju+s/7+hVcc8A21mSnI8EFTWTYgutE=",
+        "type": "tarball",
+        "url": "https://files.pythonhosted.org/packages/source/k/kernelkit-pytorch/kernelkit_pytorch-0.0.2.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://files.pythonhosted.org/packages/source/k/kernelkit-pytorch/kernelkit_pytorch-0.0.2.tar.gz"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796023865,
@@ -72,7 +85,8 @@
     },
     "root": {
       "inputs": {
-        "kernel-builder": "kernel-builder"
+        "kernel-builder": "kernel-builder",
+        "kernelkit": "kernelkit"
       }
     },
     "rust-overlay": {

@@ -49,6 +49,13 @@ endif()
 find_library(TORCH_CPU_LIBRARY torch_cpu PATHS "${TORCH_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
 find_library(TORCH_CUDA_LIBRARY torch_cuda PATHS "${TORCH_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
 
+execute_process(
+        COMMAND ${Python_EXECUTABLE} -c "import pathlib, kernelkit; print(pathlib.Path(kernelkit.get_include()).as_posix())"
+        OUTPUT_VARIABLE KERNELKIT_INCLUDE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+)
+
 find_package(CUDAToolkit REQUIRED)
 
 add_library(_C MODULE
@@ -99,7 +106,7 @@ target_include_directories(_C PRIVATE
         ${CUDAToolkit_INCLUDE_DIRS}
 )
 
-target_include_directories(_C SYSTEM PRIVATE "${TORCH_ROOT}/include")
+target_include_directories(_C SYSTEM PRIVATE "${TORCH_ROOT}/include" "${KERNELKIT_INCLUDE}")
 
 target_link_libraries(_C PRIVATE
         "${TORCH_CPU_LIBRARY}"

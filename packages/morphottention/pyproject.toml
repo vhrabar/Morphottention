@@ -65,12 +65,12 @@ torch = { index = "pytorch" }
 
 
 [build-system]
-requires = ["scikit-build-core==1.2.1"]
+requires = ["scikit-build-core==1.2.1", "kernelkit-pytorch==0.0.2"]
 build-backend = "scikit_build_core.build"
 
 
 [dependency-groups]
-build = ["scikit-build-core==1.2.1", "cmake", "ninja"]
+build = ["scikit-build-core==1.2.1", "kernelkit-pytorch==0.0.2", "cmake", "ninja"]
 
 
 
