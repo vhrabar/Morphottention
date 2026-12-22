@@ -14,6 +14,7 @@ enum class ScoreKind : int64_t {
     Separate = 2,       /**< morph::Separate */
     ProductJaccard = 3, /**< morph::ProductJaccard */
     WeightedL1 = 4,     /**< morph::WeightedL1 */
+    MinMaxJaccard = 5,  /**< morph::MinMaxJaccard */
 };
 
 } // namespace morph

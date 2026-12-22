@@ -14,6 +14,8 @@ namespace morph {
  * Pair term r = sum_c q_c * k_c, computed on the tensor cores.
  */
 struct DotPair {
+    static constexpr bool FULL_WEIGHT = false; /**< each code holds one factor of w, its own gate */
+
     /**
      * Pair terms of two tiles. The caller synchronizes before and after.
      *
@@ -57,6 +59,8 @@ struct DotPair {
  * Pair term r = sum_c |q_c - k_c|, computed by the KernelKit tile functions.
  */
 struct L1Pair {
+    static constexpr bool FULL_WEIGHT = true; /**< each code holds the full weight w, so both gates must be w */
+
     /**
      * Pair terms of two tiles. The caller synchronizes before and after.
      *
@@ -235,6 +239,59 @@ struct WeightedL1 {
      */
     static __device__ __forceinline__ float value(const float r, float, float) {
         return -r;
+    }
+};
+
+/**
+ * Min/max Jaccard score
+ * the similarity sum_c w_c * min(a_c, b_c) / sum_c w_c * max(a_c, b_c), computed as (t - r) / (t + r) with t = q_bias +
+ * c_bias.
+ */
+struct MinMaxJaccard {
+    using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
+    using Pair = L1Pair;                        /**< computes r and its gradients */
+
+    static constexpr bool LINEAR = false; /**< the derivatives depend on the pair */
+
+    /**
+     * Score of one query and key pair, before scaling.
+     *
+     * @param r      distance of the weighted codes, sum_c |w_c * a_c - w_c * b_c|
+     * @param q_bias query bias, sum_c w_c * a_c
+     * @param c_bias key bias, sum_c w_c * b_c
+     * @return score in [0, 1], 1 for equal nonzero codes and 0 for disjoint ones
+     */
+    static __device__ __forceinline__ float value(const float r, const float q_bias, const float c_bias) {
+        const float t = q_bias + c_bias;
+        const float u = t + r;
+        return u > 0.0f ? (t - r) / u : 0.0f;
+    }
+
+    /**
+     * Derivative of the score with respect to r.
+     *
+     * @param r      distance of the weighted codes, sum_c |w_c * a_c - w_c * b_c|
+     * @param q_bias query bias, sum_c w_c * a_c
+     * @param c_bias key bias, sum_c w_c * b_c
+     * @return -2 * t / (t + r)^2 with t = q_bias + c_bias
+     */
+    static __device__ __forceinline__ float d_r(const float r, const float q_bias, const float c_bias) {
+        const float t = q_bias + c_bias;
+        const float u = t + r;
+        return u > 0.0f ? -2.0f * t / (u * u) : 0.0f;
+    }
+
+    /**
+     * Derivative of the score with respect to either bias.
+     *
+     * @param r      distance of the weighted codes, sum_c |w_c * a_c - w_c * b_c|
+     * @param q_bias query bias, sum_c w_c * a_c
+     * @param c_bias key bias, sum_c w_c * b_c
+     * @return 2 * r / (t + r)^2 with t = q_bias + c_bias
+     */
+    static __device__ __forceinline__ float d_bias(const float r, const float q_bias, const float c_bias) {
+        const float u = q_bias + c_bias + r;
+        return u > 0.0f ? 2.0f * r / (u * u) : 0.0f;
     }
 };
 
