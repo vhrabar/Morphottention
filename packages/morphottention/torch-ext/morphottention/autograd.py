@@ -4,6 +4,7 @@ Autograd wrapper and nn.Module around the compiled Morphottention CUDA kernels.
 
 from __future__ import annotations
 
+import math
 from typing import override
 
 import torch
@@ -15,7 +16,7 @@ except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
 # Score names and their operator values,
-SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2}
+SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2, "product_jaccard": 3}
 
 
 def _score_id(score: str) -> int:
@@ -40,6 +41,7 @@ def _morpho_forward_fake(
     causal: bool,
     score: int = 0,
     W_k: torch.Tensor | None = None,
+    scales: torch.Tensor | None = None,
 ) -> list[torch.Tensor]:
     B, N, _D = X.shape
     out = torch.empty_like(X)
@@ -67,14 +69,16 @@ class MorphoAttentionFunction(torch.autograd.Function):
         causal: bool,
         score: int = 0,
         W_k: torch.Tensor | None = None,
+        scales: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if not x.is_cuda:
             raise ValueError("MorphoAttention expects a CUDA tensor")
 
         x = x.contiguous()
-        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score, W_k)
+        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score, W_k, scales)
 
-        ctx.save_for_backward(x, W_phi, gate_q, gate_k, W_V, out, lse, W_k)  # pyrefly: ignore[bad-argument-type]
+        saved = (x, W_phi, gate_q, gate_k, W_V, out, lse, W_k, scales)
+        ctx.save_for_backward(*saved)  # pyrefly: ignore[bad-argument-type]
         ctx.H = H  # type: ignore[attr-defined]
         ctx.cube_m = cube_m  # type: ignore[attr-defined]
         ctx.scale = scale  # type: ignore[attr-defined]
@@ -88,10 +92,10 @@ class MorphoAttentionFunction(torch.autograd.Function):
         ctx: torch.autograd.function.FunctionCtx,
         grad_out: torch.Tensor,
     ) -> tuple[torch.Tensor | None, ...]:
-        x, W_phi, gate_q, gate_k, W_V, out, lse, W_k = ctx.saved_tensors  # type: ignore[attr-defined]
+        x, W_phi, gate_q, gate_k, W_V, out, lse, W_k, scales = ctx.saved_tensors  # type: ignore[attr-defined]
 
         grad_out = grad_out.contiguous()
-        dX, dW_phi, d_gate_q, d_gate_k, dW_V, *dW_k = ops.backward(
+        dX, dW_phi, d_gate_q, d_gate_k, dW_V, *extra = ops.backward(
             grad_out,
             x,
             W_phi,
@@ -106,9 +110,12 @@ class MorphoAttentionFunction(torch.autograd.Function):
             ctx.causal,  # type: ignore[attr-defined]
             ctx.score,  # type: ignore[attr-defined]
             W_k,
+            scales,
         )
+        d_scales = extra.pop() if scales is not None else None
+        dW_k = extra.pop() if W_k is not None else None
 
-        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None, dW_k[0] if dW_k else None
+        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None, dW_k, d_scales
 
 
 class MorphoAttention(nn.Module):
@@ -117,7 +124,7 @@ class MorphoAttention(nn.Module):
     :param dim: model dimension ``D`` (must be divisible by ``num_heads``).
     :param num_heads: number of attention heads ``H``.
     :param cube_m: hypercube width per head ``m`` (the score-GEMM contraction dim).
-    :param scale: softmax temperature.
+    :param scale: softmax temperature. ``product_jaccard`` also learns a factor per head, starting at 1.
     :param causal: whether to apply causal masking.
     :param score: name of the attention score, one of ``SCORES``.
     """
@@ -149,6 +156,8 @@ class MorphoAttention(nn.Module):
         head_dim_v = dim // num_heads
         self.W_phi = nn.Parameter(torch.empty(dim, num_heads * cube_m, dtype=dtype, device=device))
         self.W_k = nn.Parameter(torch.empty_like(self.W_phi)) if score == "separate" else None
+        jaccard = score == "product_jaccard"
+        self.log_scale = nn.Parameter(torch.empty(num_heads, dtype=torch.float32, device=device)) if jaccard else None
         self.gate_q = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))
         self.gate_k = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))
         self.W_V = nn.Parameter(torch.empty(dim, num_heads * head_dim_v, dtype=dtype, device=device))
@@ -163,16 +172,24 @@ class MorphoAttention(nn.Module):
                 self.W_k.copy_(
                     torch.empty(self.W_k.shape, dtype=torch.float32, device=self.W_k.device).normal_(0.0, std)
                 )
-            self.gate_q.fill_(1.0)
-            self.gate_k.fill_(1.0)
+            gate = 1.0
+            if self.log_scale is not None:
+                self.log_scale.zero_()
+                gate = math.log(math.e - 1)
+            self.gate_q.fill_(gate)
+            self.gate_k.fill_(gate)
 
     @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        gate_q, gate_k, scales = self.gate_q, self.gate_k, None
+        if self.log_scale is not None:
+            gate_q, gate_k = nn.functional.softplus(gate_q), nn.functional.softplus(gate_k)
+            scales = self.log_scale.float().exp()
         return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
             x,
             self.W_phi,
-            self.gate_q,
-            self.gate_k,
+            gate_q,
+            gate_k,
             self.W_V,
             self.num_heads,
             self.cube_m,
@@ -180,6 +197,7 @@ class MorphoAttention(nn.Module):
             self.causal,
             _score_id(self.score),
             self.W_k,
+            scales,
         )
 
 
@@ -196,6 +214,7 @@ def morpho_attention(
     causal: bool = False,
     score: str = "soft_hamming",
     W_k: torch.Tensor | None = None,
+    scales: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Apply the Morphottention attention mechanism with autograd support.
@@ -203,5 +222,5 @@ def morpho_attention(
     :returns: the attention output, differentiable w.r.t. ``x``.
     """
     return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k
+        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k, scales
     )

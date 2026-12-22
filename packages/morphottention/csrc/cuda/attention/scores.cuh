@@ -14,6 +14,7 @@ namespace morph {
 struct SoftHamming {
     using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
 
+    static constexpr bool LINEAR = true;   /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 2.0f;     /**< derivative of the score with respect to r */
     static constexpr float D_BIAS = -1.0f; /**< derivative of the score with respect to either bias */
 
@@ -36,6 +37,8 @@ struct SoftHamming {
  */
 struct ProductJaccard {
     using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
+
+    static constexpr bool LINEAR = false; /**< the derivatives depend on the pair */
 
     /**
      * Score of one query and key pair, before scaling.
@@ -84,6 +87,7 @@ struct ProductJaccard {
 struct Shared {
     using Proj = Cube<CubeProjection::Identity>; /**< keeps the projected tokens as they are */
 
+    static constexpr bool LINEAR = true;  /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 1.0f;    /**< derivative of the score with respect to r */
     static constexpr float D_BIAS = 0.0f; /**< derivative of the score with respect to either bias */
 
@@ -106,6 +110,7 @@ struct Shared {
 struct Separate {
     using Proj = Cube<CubeProjection::Identity>; /**< keeps the projected tokens as they are */
 
+    static constexpr bool LINEAR = true;  /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 1.0f;    /**< derivative of the score with respect to r */
     static constexpr float D_BIAS = 0.0f; /**< derivative of the score with respect to either bias */
 

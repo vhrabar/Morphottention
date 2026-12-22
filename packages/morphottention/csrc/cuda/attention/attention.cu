@@ -27,13 +27,13 @@
  * @param D        model dimension
  * @param H        number of heads
  * @param scale    softmax scale
+ * @param scales   scale of each head, multiplied by scale [H], or nullptr for scale alone
  */
 template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
-__global__ __launch_bounds__(BLOCK_SIZE) void
-morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __restrict__ W_phi,
-                                const __half* __restrict__ W_k, const __half* __restrict__ gate_q,
-                                const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
-                                __half* __restrict__ out, float* lse, int B, int N, int D, int H, float scale) {
+__global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_forward_kernel(
+    const __half* __restrict__ X, const __half* __restrict__ W_phi, const __half* __restrict__ W_k,
+    const __half* __restrict__ gate_q, const __half* __restrict__ gate_k, const __half* __restrict__ W_V,
+    __half* __restrict__ out, float* lse, int B, int N, int D, int H, float scale, const float* __restrict__ scales) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     auto [t, b, tid] = get_coords();
@@ -95,7 +95,8 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
     arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp,
                                                                   lane);
 
-    const float scale_log2 = scale * LOG2E;
+    const float scale_h = scales ? scale * scales[head] : scale;
+    const float scale_log2 = scale_h * LOG2E;
 
     // Walk over the key/value tiles.
     unsigned int n_tiles = (static_cast<unsigned int>(N) + BC - 1) / BC;
@@ -220,11 +221,13 @@ morpho_attention_forward_kernel(const __half* __restrict__ X, const __half* __re
  * @param d_gate_q gradient of gate_q, added to [H, cube_m]
  * @param d_gate_k gradient of gate_k, added to [H, cube_m]
  * @param dW_V     gradient of W_V, added to [D, H * head_dim_v]
+ * @param d_scales gradient of scales, added to [H], or nullptr if scales is
  * @param B        batch size
  * @param N        sequence length
  * @param D        model dimension
  * @param H        number of heads
  * @param scale    softmax scale
+ * @param scales   scale of each head, multiplied by scale [H], or nullptr for scale alone
  */
 template <typename Score, int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
 __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
@@ -232,7 +235,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
     const __half* __restrict__ W_k, const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
     const __half* __restrict__ W_V, const __half* __restrict__ out, const float* __restrict__ lse,
     float* __restrict__ dX, float* dW_phi, float* dW_k, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
-    float* __restrict__ dW_V, int B, int N, int D, int H, float scale) {
+    float* __restrict__ dW_V, float* __restrict__ d_scales, int B, int N, int D, int H, float scale,
+    const float* __restrict__ scales) {
 
     // NOLINTNEXTLINE(readability-suspicious-call-argument)
     const auto [t, b, tid] = get_coords();
@@ -339,7 +343,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         n_tiles = min(n_tiles, static_cast<unsigned int>(q_global_max) / BC + 1u);
     }
 
-    const float scale_log2 = scale * LOG2E;
+    const float scale_h = scales ? scale * scales[head] : scale;
+    const float scale_log2 = scale_h * LOG2E;
 
     for (unsigned int tile = 0; tile < n_tiles; tile++) {
         const int kv_block_start = static_cast<int>(tile) * BC;
@@ -394,41 +399,90 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
             dv_mem[i] = __float2half(t_mem[i]);
         }
 
-        // dS = P * (dP - delta), dq_bias += D_BIAS * scale * sum_j dS
-        for (unsigned int row = 0; row < BR / WARPS; row++) {
-            const unsigned int row_cor = row + warp * (BR / WARPS);
-            const float delta_i = delta_mem[row_cor];
-            float row_sum = 0.0f;
+        if constexpr (Score::LINEAR) {
+            // dS = P * (dP - delta), dq_bias += D_BIAS * scale_h * sum_j dS
+            for (unsigned int row = 0; row < BR / WARPS; row++) {
+                const unsigned int row_cor = row + warp * (BR / WARPS);
+                const float delta_i = delta_mem[row_cor];
+                float row_sum = 0.0f;
 
-            for (unsigned int c = lane; c < BC; c += 32) {
-                const float p = __half2float(p_h_mem[row_cor * BC + c]);
-                const float ds = p * (s_mem[row_cor * BC + c] - delta_i);
-                s_mem[row_cor * BC + c] = ds;
-                row_sum += ds;
+                for (unsigned int c = lane; c < BC; c += 32) {
+                    const float p = __half2float(p_h_mem[row_cor * BC + c]);
+                    const float ds = p * (s_mem[row_cor * BC + c] - delta_i);
+                    s_mem[row_cor * BC + c] = ds;
+                    row_sum += ds;
+                }
+
+                row_sum = warpAllReduceSum(row_sum);
+                if (lane == 0) {
+                    dqbias_mem[row_cor] += Score::D_BIAS * scale_h * row_sum;
+                }
             }
+            __syncthreads();
 
-            row_sum = warpAllReduceSum(row_sum);
-            if (lane == 0) {
-                dqbias_mem[row_cor] += Score::D_BIAS * scale * row_sum;
+            // dc_bias = D_BIAS * scale_h * sum_i dS
+            for (unsigned int c = tid; c < BC; c += blockDim.x) {
+                float col = 0.0f;
+                for (unsigned int r = 0; r < BR; r++) {
+                    col += s_mem[r * BC + c];
+                }
+                dcbias_mem[c] = Score::D_BIAS * scale_h * col;
             }
-        }
-        __syncthreads();
+            __syncthreads();
 
-        // dc_bias = D_BIAS * scale * sum_i dS
-        for (unsigned int c = tid; c < BC; c += blockDim.x) {
-            float col = 0.0f;
-            for (unsigned int r = 0; r < BR; r++) {
-                col += s_mem[r * BC + c];
+            // dS_raw = D_R * scale_h * dS, in place of P.
+            for (unsigned int i = tid; i < BR * BC; i += blockDim.x) {
+                p_h_mem[i] = __float2half(Score::D_R * scale_h * s_mem[i]);
             }
-            dcbias_mem[c] = Score::D_BIAS * scale * col;
-        }
-        __syncthreads();
+            __syncthreads();
+        } else {
+            // R = q @ k.T once more, since its tile was reused. The V stage is free now.
+            __syncthreads();
+            arch::impl::matmul<BR, BC, WARPS, true>(t_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
+            __syncthreads();
 
-        // dS_raw = D_R * scale * dS, in place of P.
-        for (unsigned int i = tid; i < BR * BC; i += blockDim.x) {
-            p_h_mem[i] = __float2half(Score::D_R * scale * s_mem[i]);
+            // dS = P * (dP - delta), dS_raw = d_r * scale * dS in place of P, dq_bias += scale * sum_j d_bias * dS
+            float d_scale = 0.0f;
+            for (unsigned int row = 0; row < BR / WARPS; row++) {
+                const unsigned int row_cor = row + warp * (BR / WARPS);
+                const float delta_i = delta_mem[row_cor];
+                const float q_bias = qbias_mem[row_cor];
+                float row_sum = 0.0f;
+
+                for (unsigned int c = lane; c < BC; c += 32) {
+                    const unsigned int i = row_cor * BC + c;
+                    const float r = t_mem[i];
+                    const float ds = __half2float(p_h_mem[i]) * (s_mem[i] - delta_i);
+                    const float d_bias = Score::d_bias(r, q_bias, cbias_mem[c]) * scale_h * ds;
+                    d_scale += Score::value(r, q_bias, cbias_mem[c]) * ds;
+                    p_h_mem[i] = __float2half(Score::d_r(r, q_bias, cbias_mem[c]) * scale_h * ds);
+                    s_mem[i] = d_bias;
+                    row_sum += d_bias;
+                }
+
+                row_sum = warpAllReduceSum(row_sum);
+                if (lane == 0) {
+                    dqbias_mem[row_cor] += row_sum;
+                }
+            }
+            if (d_scales) {
+                d_scale = warpAllReduceSum(d_scale);
+                if (lane == 0) {
+                    atomicAdd(&d_scales[head], scale * d_scale);
+                }
+            }
+            __syncthreads();
+
+            // dc_bias = scale * sum_i d_bias * dS
+            for (unsigned int c = tid; c < BC; c += blockDim.x) {
+                float col = 0.0f;
+                for (unsigned int r = 0; r < BR; r++) {
+                    col += s_mem[r * BC + c];
+                }
+                dcbias_mem[c] = col;
+            }
+            __syncthreads();
         }
-        __syncthreads();
 
         // dq += dS_raw @ k
         arch::impl::matmul<BR, CUBE_M, WARPS, false, false, true>(dq_acc, p_h_mem, k_mem, BC, BC, CUBE_M, CUBE_M);
@@ -475,13 +529,14 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
  * @param D        model dimension
  * @param H        number of heads
  * @param scale    softmax scale
+ * @param scales   scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param stream   stream to launch on
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
 template <typename Score>
 static void launch_forward(const __half* X, const __half* W_phi, const __half* W_k, const __half* gate_q,
                            const __half* gate_k, const __half* W_V, __half* out, float* lse, const int B, const int N,
-                           const int D, const int H, const float scale, cudaStream_t stream) {
+                           const int D, const int H, const float scale, const float* scales, cudaStream_t stream) {
     const auto kernel = morpho_attention_forward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
 
     configure_kernel_smem(kernel, FwdSmem::BYTES, "forward_kernel");
@@ -489,7 +544,8 @@ static void launch_forward(const __half* X, const __half* W_phi, const __half* W
     dim3 grid(B * H, (N + BR_FWD - 1) / BR_FWD);
     dim3 block(BLOCK_SIZE);
 
-    kernel<<<grid, block, FwdSmem::BYTES, stream>>>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale);
+    kernel<<<grid, block, FwdSmem::BYTES, stream>>>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale,
+                                                    scales);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
@@ -497,7 +553,8 @@ static void launch_forward(const __half* X, const __half* W_phi, const __half* W
 void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* W_k, const __half* gate_q,
                                        const __half* gate_k, const __half* W_V, __half* out, float* lse, const int B,
                                        const int N, const int D, const int H, const int cube_m, const int head_dim_v,
-                                       const float scale, const morph::ScoreKind score, cudaStream_t stream) {
+                                       const float scale, const float* scales, const morph::ScoreKind score,
+                                       cudaStream_t stream) {
 
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
@@ -508,13 +565,19 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
 
     switch (score) {
     case morph::ScoreKind::SoftHamming:
-        launch_forward<morph::SoftHamming>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        launch_forward<morph::SoftHamming>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
+                                           stream);
         return;
     case morph::ScoreKind::Shared:
-        launch_forward<morph::Shared>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        launch_forward<morph::Shared>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales, stream);
         return;
     case morph::ScoreKind::Separate:
-        launch_forward<morph::Separate>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, stream);
+        launch_forward<morph::Separate>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
+                                        stream);
+        return;
+    case morph::ScoreKind::ProductJaccard:
+        launch_forward<morph::ProductJaccard>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
+                                              stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
@@ -539,11 +602,13 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param d_gate_q gradient of gate_q, added to [H, cube_m]
  * @param d_gate_k gradient of gate_k, added to [H, cube_m]
  * @param dW_V     gradient of W_V, added to [D, H * head_dim_v]
+ * @param d_scales gradient of scales, added to [H], or nullptr if scales is
  * @param B        batch size
  * @param N        sequence length
  * @param D        model dimension
  * @param H        number of heads
  * @param scale    softmax scale
+ * @param scales   scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param stream   stream to launch on
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
@@ -551,8 +616,8 @@ template <typename Score>
 static void launch_backward(const __half* grad_out, const __half* X, const __half* W_phi, const __half* W_k,
                             const __half* gate_q, const __half* gate_k, const __half* W_V, const __half* out,
                             const float* lse, float* dX, float* dW_phi, float* dW_k, float* d_gate_q, float* d_gate_k,
-                            float* dW_V, const int B, const int N, const int D, const int H, const float scale,
-                            cudaStream_t stream) {
+                            float* dW_V, float* d_scales, const int B, const int N, const int D, const int H,
+                            const float scale, const float* scales, cudaStream_t stream) {
     const auto kernel = morpho_attention_backward_kernel<Score, HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
 
     configure_kernel_smem(kernel, BwdSmem::BYTES, "backward_kernel");
@@ -561,7 +626,8 @@ static void launch_backward(const __half* grad_out, const __half* X, const __hal
     dim3 block(BLOCK_SIZE);
 
     kernel<<<grid, block, BwdSmem::BYTES, stream>>>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi,
-                                                    dW_k, d_gate_q, d_gate_k, dW_V, B, N, D, H, scale);
+                                                    dW_k, d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale,
+                                                    scales);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
@@ -569,9 +635,10 @@ static void launch_backward(const __half* grad_out, const __half* X, const __hal
 void attention_backward_kernel_launcher(const __half* grad_out, const __half* X, const __half* W_phi, const __half* W_k,
                                         const __half* gate_q, const __half* gate_k, const __half* W_V,
                                         const __half* out, const float* lse, float* dX, float* dW_phi, float* dW_k,
-                                        float* d_gate_q, float* d_gate_k, float* dW_V, const int B, const int N,
-                                        const int D, const int H, const int cube_m, const int head_dim_v,
-                                        const float scale, const morph::ScoreKind score, cudaStream_t stream) {
+                                        float* d_gate_q, float* d_gate_k, float* dW_V, float* d_scales, const int B,
+                                        const int N, const int D, const int H, const int cube_m, const int head_dim_v,
+                                        const float scale, const float* scales, const morph::ScoreKind score,
+                                        cudaStream_t stream) {
 
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
@@ -580,19 +647,24 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                     "kernel built for fixed (cube_m, head_dim_v)");
     STD_TORCH_CHECK(grad_out && X && W_phi && W_k && gate_q && gate_k && W_V && out && lse, "Null input pointer");
     STD_TORCH_CHECK(dX && dW_phi && dW_k && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
+    STD_TORCH_CHECK((scales == nullptr) == (d_scales == nullptr), "scales and d_scales go together");
 
     switch (score) {
     case morph::ScoreKind::SoftHamming:
         launch_backward<morph::SoftHamming>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
-                                            d_gate_q, d_gate_k, dW_V, B, N, D, H, scale, stream);
+                                            d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
         return;
     case morph::ScoreKind::Shared:
         launch_backward<morph::Shared>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
-                                       d_gate_q, d_gate_k, dW_V, B, N, D, H, scale, stream);
+                                       d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
         return;
     case morph::ScoreKind::Separate:
         launch_backward<morph::Separate>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
-                                         d_gate_q, d_gate_k, dW_V, B, N, D, H, scale, stream);
+                                         d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
+        return;
+    case morph::ScoreKind::ProductJaccard:
+        launch_backward<morph::ProductJaccard>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
+                                               d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));

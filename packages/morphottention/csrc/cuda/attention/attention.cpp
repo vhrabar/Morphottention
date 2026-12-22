@@ -55,9 +55,31 @@ static void check_key_projection(const std::optional<Tensor>& W_k, const int64_t
     }
 }
 
+/**
+ * Checks that the head scales are only given for the product Jaccard score, and that they have the right form.
+ *
+ * @param scales scale of each head [H], if there are any
+ * @param score  score to use, a value of morph::ScoreKind
+ * @param H      number of heads
+ * @param device index of the CUDA device that holds the tokens
+ * @throws std::runtime_error if scales does not fit the score, or its device, type, layout or shape does not match
+ */
+static void check_scales(const std::optional<Tensor>& scales, const int64_t score, const int64_t H, const int device) {
+    if (scales.has_value()) {
+        STD_TORCH_CHECK(static_cast<morph::ScoreKind>(score) == morph::ScoreKind::ProductJaccard,
+                        "scales can only be given for the product Jaccard score");
+        STD_TORCH_CHECK(scales->is_cuda() && scales->get_device_index() == device,
+                        "scales must be on the same CUDA device as X");
+        STD_TORCH_CHECK(scales->scalar_type() == ScalarType::Float, "scales must be float32");
+        STD_TORCH_CHECK(scales->is_contiguous(), "scales must be contiguous");
+        STD_TORCH_CHECK(scales->dim() == 1 && scales->size(0) == H, "scales must be [H]");
+    }
+}
+
 std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
                                    const Tensor& W_V, const int64_t H, const int64_t cube_m, const double scale,
-                                   const bool causal, const int64_t score, const std::optional<Tensor>& W_k) {
+                                   const bool causal, const int64_t score, const std::optional<Tensor>& W_k,
+                                   const std::optional<Tensor>& scales) {
     const int device = X.get_device_index();
     check(X, "X", device);
     check(W_phi, "W_phi", device);
@@ -80,6 +102,7 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
     STD_TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
     STD_TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
     check_key_projection(W_k, score, D, H, cube_m, device);
+    check_scales(scales, score, H, device);
     const Tensor& W_key = W_k.has_value() ? *W_k : W_phi;
 
     auto out = torch::stable::empty_like(X);
@@ -94,7 +117,8 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
         static_cast<const __half*>(gate_k.const_data_ptr()), static_cast<const __half*>(W_V.const_data_ptr()),
         static_cast<__half*>(out.mutable_data_ptr()), lse.mutable_data_ptr<float>(), static_cast<int>(B),
         static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
-        static_cast<int>(head_dim_v), static_cast<float>(scale), static_cast<morph::ScoreKind>(score),
+        static_cast<int>(head_dim_v), static_cast<float>(scale),
+        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, static_cast<morph::ScoreKind>(score),
         current_stream(device));
 
     return {out, lse};
@@ -103,7 +127,8 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
 std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, const Tensor& W_phi, const Tensor& gate_q,
                                     const Tensor& gate_k, const Tensor& W_V, const Tensor& out, const Tensor& lse,
                                     const int64_t H, const int64_t cube_m, const double scale, const bool causal,
-                                    const int64_t score, const std::optional<Tensor>& W_k) {
+                                    const int64_t score, const std::optional<Tensor>& W_k,
+                                    const std::optional<Tensor>& scales) {
     const int device = X.get_device_index();
     check(grad_out, "grad_out", device);
     check(X, "X", device);
@@ -134,6 +159,7 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
     STD_TORCH_CHECK(gate_q.dim() == 2 && gate_q.size(0) == H && gate_q.size(1) == cube_m, "gate_q must be [H, cube_m]");
     STD_TORCH_CHECK(gate_k.dim() == 2 && gate_k.size(0) == H && gate_k.size(1) == cube_m, "gate_k must be [H, cube_m]");
     check_key_projection(W_k, score, D, H, cube_m, device);
+    check_scales(scales, score, H, device);
     const Tensor& W_key = W_k.has_value() ? *W_k : W_phi;
     STD_TORCH_CHECK(lse.dim() == 2 && lse.size(0) == B * H && lse.size(1) == N, "lse must be [B*H, N]");
 
@@ -144,6 +170,10 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
     auto d_gate_q = torch::stable::new_zeros(gate_q, gate_q.sizes(), ScalarType::Float);
     auto d_gate_k = torch::stable::new_zeros(gate_k, gate_k.sizes(), ScalarType::Float);
     auto dW_V = torch::stable::new_zeros(W_V, W_V.sizes(), ScalarType::Float);
+    std::optional<Tensor> d_scales;
+    if (scales.has_value()) {
+        d_scales = torch::stable::new_zeros(*scales, scales->sizes(), ScalarType::Float);
+    }
 
     // The launcher uses the current device, which need not be the one that holds the tensors.
     const torch::stable::accelerator::DeviceGuard device_guard(device);
@@ -155,9 +185,11 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
         static_cast<const __half*>(W_V.const_data_ptr()), static_cast<const __half*>(out.const_data_ptr()),
         lse.const_data_ptr<float>(), dX.mutable_data_ptr<float>(), dW_phi.mutable_data_ptr<float>(),
         dW_k.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(), d_gate_k.mutable_data_ptr<float>(),
-        dW_V.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
-        static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
-        static_cast<morph::ScoreKind>(score), current_stream(device));
+        dW_V.mutable_data_ptr<float>(), d_scales.has_value() ? d_scales->mutable_data_ptr<float>() : nullptr,
+        static_cast<int>(B), static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
+        static_cast<int>(head_dim_v), static_cast<float>(scale),
+        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, static_cast<morph::ScoreKind>(score),
+        current_stream(device));
 
     std::vector<Tensor> grads = {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),
                                  torch::stable::to(d_gate_q, ScalarType::Half),
@@ -165,6 +197,9 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
                                  torch::stable::to(dW_V, ScalarType::Half)};
     if (W_k.has_value()) {
         grads.push_back(torch::stable::to(dW_k, ScalarType::Half));
+    }
+    if (d_scales.has_value()) {
+        grads.push_back(*d_scales);
     }
     return grads;
 }
