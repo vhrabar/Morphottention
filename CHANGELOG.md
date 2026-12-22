@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-- `score` argument on `MorphoAttention`, `morpho_attention` and the operators, to choose the attention score. `soft_hamming`, the score used so far, is the default and the only value for now.
+- `score` argument on `MorphoAttention`, `morpho_attention` and the operators, to choose the attention score. `soft_hamming`, the score used so far, is the default.
+- `separate` score: a dot product with separate query and key projections. The key projection is the new `W_k` parameter of `MorphoAttention`, and the new `W_k` argument of `morpho_attention` and the operators.
 
 ## [0.3.1] - 2026-12-21
 
