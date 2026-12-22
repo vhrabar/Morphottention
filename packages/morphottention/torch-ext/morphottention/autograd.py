@@ -16,7 +16,9 @@ except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
 # Score names and their operator values,
-SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2, "product_jaccard": 3}
+SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2, "product_jaccard": 3, "weighted_l1": 4}
+
+POSITIVE = {"product_jaccard", "weighted_l1"}
 
 
 def _score_id(score: str) -> int:
@@ -26,6 +28,16 @@ def _score_id(score: str) -> int:
     if score not in SCORES:
         raise ValueError(f"unknown score {score!r}, expected one of: {', '.join(SCORES)}")
     return SCORES[score]
+
+
+def _kernel_gates(score: str, gate_q: torch.Tensor, gate_k: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Gates to pass to the kernels. An L1 distance needs the full feature weight on both sides, not one factor on each.
+    """
+    if score == "weighted_l1":
+        w = gate_q * gate_k
+        return w, w
+    return gate_q, gate_k
 
 
 @torch.library.register_fake(add_op_namespace_prefix("forward"))  # type: ignore[untyped-decorator]
@@ -172,18 +184,19 @@ class MorphoAttention(nn.Module):
                 self.W_k.copy_(
                     torch.empty(self.W_k.shape, dtype=torch.float32, device=self.W_k.device).normal_(0.0, std)
                 )
-            gate = 1.0
             if self.log_scale is not None:
                 self.log_scale.zero_()
-                gate = math.log(math.e - 1)
+            gate = math.log(math.e - 1) if self.score in POSITIVE else 1.0
             self.gate_q.fill_(gate)
             self.gate_k.fill_(gate)
 
     @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         gate_q, gate_k, scales = self.gate_q, self.gate_k, None
-        if self.log_scale is not None:
+        if self.score in POSITIVE:
             gate_q, gate_k = nn.functional.softplus(gate_q), nn.functional.softplus(gate_k)
+        gate_q, gate_k = _kernel_gates(self.score, gate_q, gate_k)
+        if self.log_scale is not None:
             scales = self.log_scale.float().exp()
         return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
             x,
@@ -221,6 +234,7 @@ def morpho_attention(
     :param: x: input activations of shape (B, N, D) on a CUDA device.
     :returns: the attention output, differentiable w.r.t. ``x``.
     """
+    gate_q, gate_k = _kernel_gates(score, gate_q, gate_k)
     return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
         x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k, scales
     )

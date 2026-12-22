@@ -120,8 +120,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_forward_kernel(
         }
         __syncthreads();
 
-        // S_raw = q @ k.T
-        arch::impl::matmul<BR, BC, WARPS, true>(s_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
+        // S_raw = Pair(q, k)
+        Score::Pair::template forward<BR, BC, CUBE_M>(s_mem, q_mem, k_mem);
         __syncthreads();
 
         // S = Score(S_raw, q_bias, c_bias) * scale * log2(e). Masked entries become -FLT_MAX.
@@ -363,8 +363,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         }
         __syncthreads();
 
-        // S_raw = q @ k.T
-        arch::impl::matmul<BR, BC, WARPS, true>(s_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
+        // S_raw = Pair(q, k)
+        Score::Pair::template forward<BR, BC, CUBE_M>(s_mem, q_mem, k_mem);
         __syncthreads();
 
         // P = exp2(S - lse). Masked entries become 0.
@@ -436,9 +436,9 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
             }
             __syncthreads();
         } else {
-            // R = q @ k.T once more, since its tile was reused. The V stage is free now.
+            // S_raw once more, since its tile was reused. The V stage is free now.
             __syncthreads();
-            arch::impl::matmul<BR, BC, WARPS, true>(t_mem, q_mem, k_mem, CUBE_M, CUBE_M, CUBE_M, BC);
+            Score::Pair::template forward<BR, BC, CUBE_M>(t_mem, q_mem, k_mem);
             __syncthreads();
 
             // dS = P * (dP - delta), dS_raw = d_r * scale * dS in place of P, dq_bias += scale * sum_j d_bias * dS
@@ -484,10 +484,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
             __syncthreads();
         }
 
-        // dq += dS_raw @ k
-        arch::impl::matmul<BR, CUBE_M, WARPS, false, false, true>(dq_acc, p_h_mem, k_mem, BC, BC, CUBE_M, CUBE_M);
-        // dk = dS_raw.T @ q
-        arch::impl::matmul<BC, CUBE_M, WARPS, false, true>(t_mem, p_h_mem, q_mem, BR, BC, CUBE_M, CUBE_M);
+        // dq += and dk = the gradients of S_raw, times dS_raw
+        Score::Pair::template backward<BR, BC, CUBE_M>(dq_acc, t_mem, p_h_mem, q_mem, k_mem);
         __syncthreads();
 
         // Gradients through the key and value projections.
@@ -579,6 +577,10 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
         launch_forward<morph::ProductJaccard>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
                                               stream);
         return;
+    case morph::ScoreKind::WeightedL1:
+        launch_forward<morph::WeightedL1>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
+                                          stream);
+        return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
 }
@@ -665,6 +667,10 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     case morph::ScoreKind::ProductJaccard:
         launch_backward<morph::ProductJaccard>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
                                                d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
+        return;
+    case morph::ScoreKind::WeightedL1:
+        launch_backward<morph::WeightedL1>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
+                                           d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
