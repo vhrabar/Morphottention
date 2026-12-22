@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 
 from src.configs import ModelConfig
-from src.layers import EncoderBlock, PatchEmbeder
+from src.layers import EncoderBlock, PatchEmbeder, attention_class
 
 
 class ViT(nn.Module):
@@ -28,6 +28,13 @@ class ViT(nn.Module):
             params.num_heads,
             params.mlp_ratio,
             params.dropout,
+            attention_cls=attention_class(params.attention),
+            attention_kwargs={
+                "score": params.score,
+                "scale": params.scale,
+                "causal": params.causal,
+                "mask_diag": params.mask_diag,
+            },
         )
 
     def _embed(self, x: torch.Tensor) -> torch.Tensor:

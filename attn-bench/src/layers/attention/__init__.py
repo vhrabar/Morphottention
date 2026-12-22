@@ -1,8 +1,23 @@
-import os
+from torch import nn
 
-if os.environ.get("ATTN_MOROPHO", "0") == "1":
-    from .morpho_attention import MultiHeadSelfAttention
-else:
-    from .default import MultiHeadSelfAttention
+from .default import MultiHeadSelfAttention
 
-__all__ = ["MultiHeadSelfAttention"]
+
+def attention_class(name: str) -> type[nn.Module]:
+    """
+    Attention implementation by name
+    :param name: default or morpho
+    :return: attention module class
+    """
+    match name:
+        case "default":
+            return MultiHeadSelfAttention
+        case "morpho":
+            from .morpho_attention import MultiHeadSelfAttention as MorphoSelfAttention
+
+            return MorphoSelfAttention
+        case _:
+            raise ValueError(f"unknown attention {name!r}, expected default or morpho")
+
+
+__all__ = ["MultiHeadSelfAttention", "attention_class"]

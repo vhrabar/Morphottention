@@ -1,4 +1,4 @@
-from typing import Any, cast, override
+from typing import cast, override
 
 import torch
 from torch import nn
@@ -16,7 +16,8 @@ class MultiHeadSelfAttention(nn.Module):
 
     # fmt: off
     def __init__(self, dim: int, num_heads: int, dropout: float = 0.0,*, cube_m: int = CUBE_M,
-                 scale: float | None = None, causal: bool = False, **_: Any) -> None:
+                 scale: float | None = None, causal: bool = False, mask_diag: bool = False,
+                 score: str | None = None) -> None:
         # fmt: on
         super().__init__()
         self.name = "morpho_attention"
@@ -27,8 +28,12 @@ class MultiHeadSelfAttention(nn.Module):
 
         self.scale = scale if scale is not None else cube_m**-0.5
         self.causal = causal
+        self.mask_diag = mask_diag
+        self.score = score if score is not None else "soft_hamming"
 
-        self.attn = MorphoAttention(dim, num_heads, cube_m, scale=self.scale, causal=causal)
+        self.attn = MorphoAttention(
+            dim, num_heads, cube_m, scale=self.scale, causal=causal, mask_diag=mask_diag, score=self.score
+        )
         self.proj = nn.Linear(dim, dim)
         self.dropout = nn.Dropout(dropout)
 
