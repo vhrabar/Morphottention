@@ -55,7 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate" or "product_jaccard"
+    score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate", "product_jaccard" or "weighted_l1"
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -120,6 +120,22 @@ R = Q \Lambda K^\top, \qquad S = s \, R \oslash \left( Q w \mathbf{1}^\top + \ma
 
 The feature weights are kept positive, and $s$ is learned per head, starting at `scale`. The similarity is at most 1, so it needs a larger scale than the other scores.
 
+
+### Weighted L1
+
+`score="weighted_l1"`. Queries and keys share one projection into the unit hypercube:
+
+```math
+Q = K = \sigma(X W_\phi)
+```
+
+The score is the negative of their weighted L1 distance:
+
+```math
+S_{ij} = -s \sum_c w_c \left\lvert Q_{ic} - K_{jc} \right\rvert
+```
+
+The feature weights are kept positive.
 
 ### Shared dot product
 

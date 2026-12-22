@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `shared` score: a dot product where queries and keys share the `W_phi` projection.
 - `separate` score: a dot product with separate query and key projections. The key projection is the new `W_k` parameter of `MorphoAttention`, and the new `W_k` argument of `morpho_attention` and the operators.
 - `product_jaccard` score: a weighted Jaccard similarity with positive feature weights and a learned scale per head, the new `log_scale` parameter of `MorphoAttention` and `scales` argument of `morpho_attention` and the operators.
+- `weighted_l1` score: the negative weighted L1 distance with positive feature weights.
 
 ## [0.3.1] - 2026-12-21
 
