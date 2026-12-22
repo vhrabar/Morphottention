@@ -55,7 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate", "product_jaccard" or "weighted_l1"
+    score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate", "product_jaccard", "minmax_jaccard", or "weighted_l1"
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -120,6 +120,24 @@ R = Q \Lambda K^\top, \qquad S = s \, R \oslash \left( Q w \mathbf{1}^\top + \ma
 
 The feature weights are kept positive, and $s$ is learned per head, starting at `scale`. The similarity is at most 1, so it needs a larger scale than the other scores.
 
+### Min/max Jaccard
+
+`score="minmax_jaccard"`. Queries and keys share one projection into the unit hypercube:
+
+```math
+Q = K = \sigma(X W_\phi)
+```
+
+The score is a weighted Jaccard similarity, the sum of the minima divided by the sum of the maxima. With $L$ from the weighted L1 score:
+
+```math
+T = Q w \mathbf{1}^\top + \mathbf{1} (K w)^\top, \qquad S = s \left( T - L \right) \oslash \left( T + L \right)
+```
+
+Due to $\min(a, b) = \tfrac{1}{2}(a + b - \lvert a - b \rvert)$ and $\max(a, b) = \tfrac{1}{2}(a + b + \lvert a - b \rvert)$, where the factors $\tfrac{1}{2}$ cancel.
+
+The similarity is 1 for equal tokens. The feature weights are kept positive, and $s$ is learned per head, starting at `scale`. Like product Jaccard, it needs a larger scale than the other scores.
+
 
 ### Weighted L1
 
@@ -132,10 +150,11 @@ Q = K = \sigma(X W_\phi)
 The score is the negative of their weighted L1 distance:
 
 ```math
-S_{ij} = -s \sum_c w_c \left\lvert Q_{ic} - K_{jc} \right\rvert
+L = \sum_{c=1}^{m} w_c \left\lvert Q_{:,c} \mathbf{1}^\top - \mathbf{1} K_{:,c}^\top \right\rvert, \qquad S = -s \, L
 ```
 
-The feature weights are kept positive.
+$Q_{:,c}$ and $K_{:,c}$ are the columns of feature $c$, and the absolute value is taken elementwise. The feature weights are kept positive.
+
 
 ### Shared dot product
 
