@@ -55,7 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
-    score="soft_hamming",  # attention score
+    score="soft_hamming",  # attention score, or "shared"
     device="cuda",
 )
 x = torch.randn(2, 128, 256, dtype=torch.float16, device="cuda")  # (B, N, D)
@@ -65,13 +65,58 @@ out.sum().backward()
 
 ## How it works
 
-Queries and keys share one projection into the unit hypercube, and tokens attend to each other by how well their codes agree. For one head:
+Every head compares each pair of tokens with a score $S$, and uses it to mix the values:
 
 ```math
-A = \sigma(X W_\phi), \qquad S = -s \left( T - 2 A \Lambda A^\top \right), \qquad O = \mathrm{softmax}(S) \, X W_V
+O = \mathrm{softmax}(S) \, X W_V
 ```
 
-Here $X$ holds the tokens, $\Lambda$ is the diagonal matrix of the learned feature weights $w$, $s$ is `scale`, and $T = A w \mathbf{1}^\top + \mathbf{1} w^\top A^\top$ adds the biases of each pair of tokens. The score $S$ is the negative of a weighted soft Hamming distance.
+The `score` argument selects how $S$ is computed.
+
+### Notation
+
+For one head, with $N$ tokens, model dimension $D$, `cube_m` $= m$ and $d$ values per head:
+
+```math
+\begin{aligned}
+X &\in \mathbb{R}^{N \times D} && \text{tokens, one per row} \\
+W_\phi &\in \mathbb{R}^{D \times m} && \text{query and key projection} \\
+W_V &\in \mathbb{R}^{D \times d} && \text{value projection} \\
+Q, K &\in \mathbb{R}^{N \times m} && \text{queries and keys} \\
+w &\in \mathbb{R}^{m} && \text{learned feature weights}, \quad \Lambda = \mathrm{diag}(w) \\
+s &\in \mathbb{R} && \text{scale} \\
+\sigma & && \text{sigmoid} \\
+\mathbf{1} &\in \mathbb{R}^{N} && \text{column of ones}
+\end{aligned}
+```
+
+### Soft Hamming
+
+`score="soft_hamming"`, the default. Queries and keys share one projection into the unit hypercube:
+
+```math
+Q = K = \sigma(X W_\phi)
+```
+
+The score is the negative of their weighted soft Hamming distance:
+
+```math
+S = -s \left( Q w \mathbf{1}^\top + \mathbf{1} (K w)^\top - 2 \, Q \Lambda K^\top \right)
+```
+
+### Shared dot product
+
+`score="shared"`. Queries and keys share one projection, with no sigmoid:
+
+```math
+Q = K = X W_\phi
+```
+
+The score is their weighted dot product:
+
+```math
+S = s \, Q \Lambda K^\top
+```
 
 ## Building from source
 
