@@ -28,11 +28,14 @@ pip install morphottention
 One prebuilt wheel per platform covers Python 3.12 and newer. It uses PyTorch's stable C++ ABI,
 so it also loads on later torch releases than the one it was built with.
 
-| Platform                | Torch                                        | GPU compute capability |
-|-------------------------|----------------------------------------------|------------------------|
-| Linux (x86_64, aarch64) | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
-| Windows (x86_64)        | 2.13 or newer, CUDA 13                       | 8.9, 9.0, 10.0, 12.0   |
-| Windows (arm64)         | 2.14 or newer, from NVIDIA's package index   | 8.9, 10.0, 12.0        |
+| Platform                | Torch                                      | GPU compute capability         |
+|-------------------------|--------------------------------------------|--------------------------------|
+| Linux (x86_64, aarch64) | 2.13 or newer, CUDA 13                     | 8.0, 8.6, 8.9, 9.0, 10.0, 12.0 |
+| Windows (x86_64)        | 2.13 or newer, CUDA 13                     | 8.0, 8.6, 8.9, 9.0, 10.0, 12.0 |
+| Windows (arm64)         | 2.14 or newer, from NVIDIA's package index | 8.9, 10.0, 12.0                |
+
+Other GPUs from compute capability 8.0 on work if torch supports them.
+The driver compiles the kernels for them on first use, which takes several seconds, and keeps the result for later runs.
 
 On Windows arm64, torch comes from NVIDIA's index:
 

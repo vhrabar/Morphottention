@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `weighted_l1` score: the negative weighted L1 distance with positive feature weights.
 - `minmax_jaccard` score: a weighted Jaccard similarity built from minima and maxima, with positive feature weights and a learned scale per head like `product_jaccard`.
 - Any `cube_m` and any number of values per head from 1 to 128 in `MorphoAttention` and `morpho_attention`. There are kernels for 64/64, 128/64 and 128/128, and other sizes are padded to the next one.
+- Kernels for compute capability 8.0 and 8.6 in the wheels, except on Windows arm64.
+- PTX in the wheels, so that the driver can compile the kernels for other GPUs.
 
 ### Changed
 
