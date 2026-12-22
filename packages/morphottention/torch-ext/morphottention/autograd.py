@@ -16,9 +16,18 @@ except ImportError:
     from ._cmake_ops import add_op_namespace_prefix, ops
 
 # Score names and their operator values,
-SCORES = {"soft_hamming": 0, "shared": 1, "separate": 2, "product_jaccard": 3, "weighted_l1": 4}
+SCORES = {
+    "soft_hamming": 0,
+    "shared": 1,
+    "separate": 2,
+    "product_jaccard": 3,
+    "weighted_l1": 4,
+    "minmax_jaccard": 5,
+}
 
-POSITIVE = {"product_jaccard", "weighted_l1"}
+POSITIVE = {"product_jaccard", "weighted_l1", "minmax_jaccard"}
+JACCARD = {"product_jaccard", "minmax_jaccard"}
+L1 = {"weighted_l1", "minmax_jaccard"}
 
 
 def _score_id(score: str) -> int:
@@ -34,7 +43,7 @@ def _kernel_gates(score: str, gate_q: torch.Tensor, gate_k: torch.Tensor) -> tup
     """
     Gates to pass to the kernels. An L1 distance needs the full feature weight on both sides, not one factor on each.
     """
-    if score == "weighted_l1":
+    if score in L1:
         w = gate_q * gate_k
         return w, w
     return gate_q, gate_k
@@ -136,7 +145,7 @@ class MorphoAttention(nn.Module):
     :param dim: model dimension ``D`` (must be divisible by ``num_heads``).
     :param num_heads: number of attention heads ``H``.
     :param cube_m: hypercube width per head ``m`` (the score-GEMM contraction dim).
-    :param scale: softmax temperature. ``product_jaccard`` also learns a factor per head, starting at 1.
+    :param scale: softmax temperature. The Jaccard scores also learn a factor per head, starting at 1.
     :param causal: whether to apply causal masking.
     :param score: name of the attention score, one of ``SCORES``.
     """
@@ -168,7 +177,7 @@ class MorphoAttention(nn.Module):
         head_dim_v = dim // num_heads
         self.W_phi = nn.Parameter(torch.empty(dim, num_heads * cube_m, dtype=dtype, device=device))
         self.W_k = nn.Parameter(torch.empty_like(self.W_phi)) if score == "separate" else None
-        jaccard = score == "product_jaccard"
+        jaccard = score in JACCARD
         self.log_scale = nn.Parameter(torch.empty(num_heads, dtype=torch.float32, device=device)) if jaccard else None
         self.gate_q = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))
         self.gate_k = nn.Parameter(torch.empty(num_heads, cube_m, dtype=dtype, device=device))

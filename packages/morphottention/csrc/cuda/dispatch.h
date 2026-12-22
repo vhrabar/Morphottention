@@ -24,7 +24,7 @@ using torch::stable::Tensor;
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
- * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the product Jaccard score
+ * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
  * @return {out, lse}: output [B, N, D] and the fp32 log2 softmax denominators [B * H, N]
  * @throws std::runtime_error if a device, type, layout or shape does not match, the score is unknown,
  *         or W_k or scales does not fit the score
@@ -51,7 +51,7 @@ std::vector<Tensor> forward(const Tensor& X, const Tensor& W_phi, const Tensor& 
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
- * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the product Jaccard score
+ * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
  * @return {dX, dW_phi, d_gate_q, d_gate_k, dW_V} in fp16, shaped like the inputs, then dW_k if W_k is given
  *         and the fp32 d_scales if scales is given
  * @throws std::runtime_error if a device, type, layout or shape does not match, the score is unknown,
@@ -77,7 +77,7 @@ std::vector<Tensor> backward(const Tensor& grad_out, const Tensor& X, const Tens
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
- * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the product Jaccard score
+ * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
  * @return {out, lse}: output [B, N, D] and the fp32 log2 softmax denominators [B * H, N]
  * @throws std::runtime_error if a device, type, layout or shape does not match, the score is unknown,
  *         or W_k or scales does not fit the score
@@ -106,7 +106,7 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
  * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
- * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the product Jaccard score
+ * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
  * @return {dX, dW_phi, d_gate_q, d_gate_k, dW_V} in fp16, shaped like the inputs, then dW_k if W_k is given
  *         and the fp32 d_scales if scales is given
  * @throws std::runtime_error if a device, type, layout or shape does not match, the score is unknown,

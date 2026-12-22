@@ -89,10 +89,14 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_forward_kernel(
         lse_mem[row] = 0.0f;
     }
 
+    // Codes that hold the full weight need no partner gate in the bias.
+    const __half* q_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_k_h;
+    const __half* k_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_q_h;
+
     // q = gate_q * Proj(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, z_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
-    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp,
+    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, q_partner, q_mem, qbias_mem, warp,
                                                                   lane);
 
     const float scale_h = scales ? scale * scales[head] : scale;
@@ -113,8 +117,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_forward_kernel(
         // k = gate_k * Proj(x_k @ W_k), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_k_h, W_V_h, xt_mem,
                                                                       z_mem, vf_mem, kv_valid, D, ldphi, ldv, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
-                                                                      lane);
+        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, k_partner, k_mem, cbias_mem,
+                                                                      warp, lane);
         for (unsigned int i = tid; i < BC * HEAD_DIM_V; i += blockDim.x) {
             v_mem[i] = __float2half(vf_mem[i]);
         }
@@ -301,10 +305,14 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         dqbias_mem[i] = 0.0f;
     }
 
+    // Codes that hold the full weight need no partner gate in the bias.
+    const __half* q_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_k_h;
+    const __half* k_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_q_h;
+
     // q = gate_q * Proj(x_q @ W_phi), q_bias = q . gate_k
     arch::impl::project_tokens<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, xt_mem, s_mem,
                                                                   nullptr, q_rows, D, ldphi, ldv, tid);
-    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_q_h, gate_k_h, q_mem, qbias_mem, warp,
+    arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_q_h, q_partner, q_mem, qbias_mem, warp,
                                                                   lane);
 
     // Load dO, with zeros past the last token.
@@ -353,8 +361,8 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         // k = gate_k * Proj(x_k @ W_k), c_bias = k . gate_q, v = x_k @ W_V
         arch::impl::project_tokens<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + kv_block_start * D, W_k_h, W_V_h, xt_mem,
                                                                       s_mem, t_mem, kv_valid, D, ldphi, ldv, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_k_h, gate_q_h, k_mem, cbias_mem, warp,
-                                                                      lane);
+        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(s_mem, gate_k_h, k_partner, k_mem, cbias_mem,
+                                                                      warp, lane);
         for (unsigned int i = tid; i < BC * CUBE_M; i += blockDim.x) {
             z_mem[i] = __float2half(s_mem[i]);
         }
@@ -489,7 +497,7 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         __syncthreads();
 
         // Gradients through the key and value projections.
-        arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, gate_q_h, t_mem, dcbias_mem,
+        arch::impl::gate_phi_bwd<BC, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_k_h, k_partner, t_mem, dcbias_mem,
                                                                           dz_mem, d_gate_k_h, d_gate_q_h, warp, lane);
         arch::impl::project_tokens_bwd<BC, CUBE_M, HEAD_DIM_V, DC, WARPS>(
             X_b + kv_block_start * D, W_k_h, W_V_h, dz_mem, dv_mem, dX_s + kv_block_start * D, dW_k_h, dW_V_h, xt_mem,
@@ -503,7 +511,7 @@ __global__ __launch_bounds__(BLOCK_SIZE) void morpho_attention_backward_kernel(
         z_mem[i] = __float2half(s_mem[i]);
     }
     __syncthreads();
-    arch::impl::gate_phi_bwd<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, gate_k_h, dq_acc, dqbias_mem,
+    arch::impl::gate_phi_bwd<BR, CUBE_M, WARPS, typename Score::Proj>(z_mem, gate_q_h, q_partner, dq_acc, dqbias_mem,
                                                                       dz_mem, d_gate_q_h, d_gate_k_h, warp, lane);
     arch::impl::project_tokens_bwd<BR, CUBE_M, HEAD_DIM_V, DC, WARPS>(X_b + q_row_start * D, W_phi_h, W_V_h, dz_mem,
                                                                       nullptr, dX_s + q_row_start * D, dW_phi_h, dW_V_h,
@@ -580,6 +588,10 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
     case morph::ScoreKind::WeightedL1:
         launch_forward<morph::WeightedL1>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
                                           stream);
+        return;
+    case morph::ScoreKind::MinMaxJaccard:
+        launch_forward<morph::MinMaxJaccard>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H, scale, scales,
+                                             stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
@@ -671,6 +683,10 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     case morph::ScoreKind::WeightedL1:
         launch_backward<morph::WeightedL1>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
                                            d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
+        return;
+    case morph::ScoreKind::MinMaxJaccard:
+        launch_backward<morph::MinMaxJaccard>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX, dW_phi, dW_k,
+                                              d_gate_q, d_gate_k, dW_V, d_scales, B, N, D, H, scale, scales, stream);
         return;
     }
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));

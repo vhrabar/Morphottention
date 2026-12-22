@@ -56,7 +56,7 @@ static void check_key_projection(const std::optional<Tensor>& W_k, const int64_t
 }
 
 /**
- * Checks that the head scales are only given for the product Jaccard score, and that they have the right form.
+ * Checks that the head scales are only given for the Jaccard scores, and that they have the right form.
  *
  * @param scales scale of each head [H], if there are any
  * @param score  score to use, a value of morph::ScoreKind
@@ -66,8 +66,9 @@ static void check_key_projection(const std::optional<Tensor>& W_k, const int64_t
  */
 static void check_scales(const std::optional<Tensor>& scales, const int64_t score, const int64_t H, const int device) {
     if (scales.has_value()) {
-        STD_TORCH_CHECK(static_cast<morph::ScoreKind>(score) == morph::ScoreKind::ProductJaccard,
-                        "scales can only be given for the product Jaccard score");
+        const auto kind = static_cast<morph::ScoreKind>(score);
+        STD_TORCH_CHECK(kind == morph::ScoreKind::ProductJaccard || kind == morph::ScoreKind::MinMaxJaccard,
+                        "scales can only be given for the Jaccard scores");
         STD_TORCH_CHECK(scales->is_cuda() && scales->get_device_index() == device,
                         "scales must be on the same CUDA device as X");
         STD_TORCH_CHECK(scales->scalar_type() == ScalarType::Float, "scales must be float32");

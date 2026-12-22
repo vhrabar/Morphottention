@@ -63,6 +63,7 @@ __device__ __forceinline__ void project_tokens(const __half* __restrict__ x_g, c
 
 /**
  * Squashes and gates a projected tile: code = self_gate x sigma(Z), bias = Sigma_c partner_gate x code.
+ * Without a partner gate, bias = Sigma_c code.
  * Ends with a block barrier.
  *
  * @tparam ROWS   rows in the tile
@@ -71,7 +72,7 @@ __device__ __forceinline__ void project_tokens(const __half* __restrict__ x_g, c
  * @tparam Proj   squashing function and its derivative, sigmoid by default
  * @param z_stage      projected tokens Z [ROWS, CUBE_M]
  * @param self_gate    gate of this side, query or key [CUBE_M]
- * @param partner_gate gate of the other side [CUBE_M]
+ * @param partner_gate gate of the other side [CUBE_M], or nullptr if the codes hold the full weight
  * @param code         output gated codes [ROWS, CUBE_M]
  * @param bias         output row biases [ROWS]
  * @param warp         warp index in the block
@@ -87,7 +88,7 @@ __device__ __forceinline__ void gate_phi(const float* __restrict__ z_stage, cons
             const float phi = Proj::project(z_stage[r * CUBE_M + c]);
             const float g = __half2float(self_gate[c]) * phi;
             code[r * CUBE_M + c] = __float2half(g);
-            b_acc += __half2float(partner_gate[c]) * g;
+            b_acc += partner_gate ? __half2float(partner_gate[c]) * g : g;
         }
         b_acc = warpReduceSum(b_acc);
         if (lane == 0) {
@@ -99,7 +100,8 @@ __device__ __forceinline__ void gate_phi(const float* __restrict__ z_stage, cons
 
 /**
  * Backward of gate_phi: dZ = (d_code + d_bias x partner_gate) x self_gate x sigma'(Z).
- * Also adds the gradients of both gates to global memory. Ends with a block barrier.
+ * Also adds the gradients of both gates to global memory. Without a partner gate, its factor is 1 and it gets no
+ * gradient. Ends with a block barrier.
  *
  * @tparam ROWS   rows in the tile
  * @tparam CUBE_M cube width per head
@@ -107,7 +109,7 @@ __device__ __forceinline__ void gate_phi(const float* __restrict__ z_stage, cons
  * @tparam Proj   squashing function and its derivative, sigmoid by default
  * @param z                projected tokens Z [ROWS, CUBE_M]
  * @param self_gate        gate of this side, query or key [CUBE_M]
- * @param partner_gate     gate of the other side [CUBE_M]
+ * @param partner_gate     gate of the other side [CUBE_M], or nullptr if the codes hold the full weight
  * @param d_code           gradient of the codes [ROWS, CUBE_M]
  * @param d_bias           gradient of the row biases [ROWS]
  * @param dz               output dZ [ROWS, CUBE_M]
@@ -124,7 +126,7 @@ __device__ __forceinline__ void gate_phi_bwd(const __half* __restrict__ z, const
                                              const unsigned warp, const unsigned lane) {
     for (unsigned int c = lane; c < CUBE_M; c += 32) {
         const float g = __half2float(self_gate[c]);
-        const float w = __half2float(partner_gate[c]);
+        const float w = partner_gate ? __half2float(partner_gate[c]) : 1.0f;
         float d_self = 0.0f;
         float d_partner = 0.0f;
         for (unsigned int r = warp; r < ROWS; r += WARPS) {
@@ -136,7 +138,9 @@ __device__ __forceinline__ void gate_phi_bwd(const __half* __restrict__ z, const
             dz[r * CUBE_M + c] = __float2half(dcode * g * Proj::grad(zi));
         }
         atomicAdd(&d_self_gate_g[c], d_self);
-        atomicAdd(&d_partner_gate_g[c], d_partner);
+        if (partner_gate) {
+            atomicAdd(&d_partner_gate_g[c], d_partner);
+        }
     }
     __syncthreads();
 }
