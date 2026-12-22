@@ -48,6 +48,7 @@ namespace impl = sm120;
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens
+ * @param mask_diag  whether a token is kept from attending to itself
  * @param score      score to use
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
@@ -55,7 +56,7 @@ namespace impl = sm120;
 void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, const __half* W_k, const __half* gate_q,
                                        const __half* gate_k, const __half* W_V, __half* out, float* lse, const int B,
                                        const int N, const int D, const int H, const int cube_m, const int head_dim_v,
-                                       const float scale, const float* scales, const bool causal,
+                                       const float scale, const float* scales, const bool causal, const bool mask_diag,
                                        const morph::ScoreKind score, cudaStream_t stream);
 
 /**
@@ -86,6 +87,7 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens
+ * @param mask_diag  whether a token is kept from attending to itself
  * @param score      score to use
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
@@ -95,7 +97,7 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
                                         const __half* out, const float* lse, float* dX, float* dW_phi, float* dW_k,
                                         float* d_gate_q, float* d_gate_k, float* dW_V, float* d_scales, const int B,
                                         const int N, const int D, const int H, const int cube_m, const int head_dim_v,
-                                        const float scale, const float* scales, const bool causal,
+                                        const float scale, const float* scales, const bool causal, const bool mask_diag,
                                         const morph::ScoreKind score, cudaStream_t stream);
 
 #endif // MORPHOTTENTION_ATTENTION_CUH

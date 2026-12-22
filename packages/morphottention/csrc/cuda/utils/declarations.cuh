@@ -98,13 +98,6 @@ constexpr int DC_BWD = KERNEL_DC_BWD;
 /** Shared memory limit per block in bytes. The default is what consumer Blackwell (sm_120) allows, 99 KiB. */
 constexpr int SMEM_BUDGET = KERNEL_SMEM_BUDGET;
 
-#ifndef MORPHO_MASK_DIAG
-/** Build flag for MASK_DIAG. */
-#define MORPHO_MASK_DIAG 0
-#endif
-/** Whether a token is kept from attending to itself. */
-constexpr bool MASK_DIAG = (MORPHO_MASK_DIAG != 0);
-
 static_assert(BR_FWD % 16 == 0, "BR_FWD must be %16 (MMA M)");
 static_assert(BC_FWD % 16 == 0, "BC_FWD must be %16 (it is K of GEMM-2)");
 static_assert(CUBE_M_FWD % 16 == 0, "CUBE_M must be %16 (K of GEMM-1)");

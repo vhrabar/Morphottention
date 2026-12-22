@@ -51,6 +51,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
+    mask_diag=False,        # keep tokens from attending to themselves
     score="soft_hamming",  # attention score: "soft_hamming", "product_jaccard", "weighted_l1", "minmax_jaccard", "shared" or "separate"
     device="cuda",
 )
@@ -92,6 +93,7 @@ out = morpho_attention(
     cube_m=64,
     scale=1.0,
     causal=False,
+    mask_diag=False,
     score="soft_hamming",
 )
 ```
@@ -120,7 +122,7 @@ out = MorphoAttentionFunction.apply(
     cube_m,
     1.0,
     False,
-    0,  # num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared, 2 is separate, 3 is product Jaccard, 4 is weighted L1, 5 is min/max Jaccard)
+    0,# num_heads, cube_m, scale, causal, score (0 is soft Hamming, 1 is shared, 2 is separate, 3 is product Jaccard, 4 is weighted L1, 5 is min/max Jaccard)
 )  # (B, N, D)
 out.sum().backward()
 ```
@@ -135,6 +137,8 @@ Other scores reject it.
 For product Jaccard (score `3`) and min/max Jaccard (score `5`), pass positive gates. They also take an optional `scales`, a `float32` tensor of shape `(H,)` that multiplies `scale` in each head: as `scales=` to `morpho_attention`, or after `W_k` in `MorphoAttentionFunction.apply`.
 
 For weighted L1 (score `4`) and min/max Jaccard (score `5`), `morpho_attention` takes positive gates like the other scores do, but `MorphoAttentionFunction.apply` expects the product `gate_q * gate_k` as both gates.
+
+With `mask_diag=True` tokens do not attend to themselves. In `MorphoAttentionFunction.apply` it is the last argument, after `W_k` and `scales`. A token that has nothing left to attend to, like the first one when `causal=True` as well, outputs 0.
 
 ## Building from source
 

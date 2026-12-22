@@ -55,6 +55,7 @@ attn = MorphoAttention(
     cube_m=64,  # hypercube width per head
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
+    mask_diag=False,  # keep tokens from attending to themselves
     score="soft_hamming",  # attention score: "soft_hamming", "shared", "separate", "product_jaccard", "minmax_jaccard", or "weighted_l1"
     device="cuda",
 )

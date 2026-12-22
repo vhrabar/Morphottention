@@ -63,6 +63,7 @@ def _morpho_forward_fake(
     score: int = 0,
     W_k: torch.Tensor | None = None,
     scales: torch.Tensor | None = None,
+    mask_diag: bool = False,
 ) -> list[torch.Tensor]:
     B, N, _D = X.shape
     out = torch.empty_like(X)
@@ -91,12 +92,13 @@ class MorphoAttentionFunction(torch.autograd.Function):
         score: int = 0,
         W_k: torch.Tensor | None = None,
         scales: torch.Tensor | None = None,
+        mask_diag: bool = False,
     ) -> torch.Tensor:
         if not x.is_cuda:
             raise ValueError("MorphoAttention expects a CUDA tensor")
 
         x = x.contiguous()
-        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score, W_k, scales)
+        out, lse = ops.forward(x, W_phi, gate_q, gate_k, W_V, H, cube_m, scale, causal, score, W_k, scales, mask_diag)
 
         saved = (x, W_phi, gate_q, gate_k, W_V, out, lse, W_k, scales)
         ctx.save_for_backward(*saved)  # pyrefly: ignore[bad-argument-type]
@@ -105,6 +107,7 @@ class MorphoAttentionFunction(torch.autograd.Function):
         ctx.scale = scale  # type: ignore[attr-defined]
         ctx.causal = causal  # type: ignore[attr-defined]
         ctx.score = score  # type: ignore[attr-defined]
+        ctx.mask_diag = mask_diag  # type: ignore[attr-defined]
         return out  # type: ignore[no-any-return]
 
     @staticmethod
@@ -132,11 +135,12 @@ class MorphoAttentionFunction(torch.autograd.Function):
             ctx.score,  # type: ignore[attr-defined]
             W_k,
             scales,
+            ctx.mask_diag,  # type: ignore[attr-defined]
         )
         d_scales = extra.pop() if scales is not None else None
         dW_k = extra.pop() if W_k is not None else None
 
-        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None, dW_k, d_scales
+        return dX, dW_phi, d_gate_q, d_gate_k, dW_V, None, None, None, None, None, dW_k, d_scales, None
 
 
 class MorphoAttention(nn.Module):
@@ -147,6 +151,7 @@ class MorphoAttention(nn.Module):
     :param cube_m: hypercube width per head ``m`` (the score-GEMM contraction dim).
     :param scale: softmax temperature. The Jaccard scores also learn a factor per head, starting at 1.
     :param causal: whether to apply causal masking.
+    :param mask_diag: whether to keep tokens from attending to themselves. A token with nothing left to attend to outputs 0.
     :param score: name of the attention score, one of ``SCORES``.
     """
 
@@ -158,6 +163,7 @@ class MorphoAttention(nn.Module):
         *,
         scale: float = 1.0,
         causal: bool = False,
+        mask_diag: bool = False,
         score: str = "soft_hamming",
         dtype: torch.dtype = torch.float16,
         device: torch.device | str | None = None,
@@ -172,6 +178,7 @@ class MorphoAttention(nn.Module):
         self.cube_m = cube_m
         self.scale = scale
         self.causal = causal
+        self.mask_diag = mask_diag
         self.score = score
 
         head_dim_v = dim // num_heads
@@ -220,6 +227,7 @@ class MorphoAttention(nn.Module):
             _score_id(self.score),
             self.W_k,
             scales,
+            self.mask_diag,
         )
 
 
@@ -237,6 +245,7 @@ def morpho_attention(
     score: str = "soft_hamming",
     W_k: torch.Tensor | None = None,
     scales: torch.Tensor | None = None,
+    mask_diag: bool = False,
 ) -> torch.Tensor:
     """
     Apply the Morphottention attention mechanism with autograd support.
@@ -245,5 +254,5 @@ def morpho_attention(
     """
     gate_q, gate_k = _kernel_gates(score, gate_q, gate_k)
     return MorphoAttentionFunction.apply(  # type: ignore[no-any-return, no-untyped-call]
-        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k, scales
+        x, W_phi, gate_q, gate_k, W_V, num_heads, cube_m, scale, causal, _score_id(score), W_k, scales, mask_diag
     )

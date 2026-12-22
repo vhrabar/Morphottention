@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `weighted_l1` score: the negative weighted L1 distance with positive feature weights.
 - `minmax_jaccard` score: a weighted Jaccard similarity built from minima and maxima, with positive feature weights and a learned scale per head like `product_jaccard`.
 
+### Changed
+
+- `mask_diag` runtime argument for token self-attending instead of the compile-time flag
 ### Fixed
 
 - `causal=True` is no longer overrriden by the compile time option.
