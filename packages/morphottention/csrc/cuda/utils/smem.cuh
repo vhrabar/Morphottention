@@ -96,13 +96,17 @@ struct BackwardSmem {
     static constexpr size_t BYTES = DCBIAS + F * BC;                /**< total size */
 };
 
-/** Forward layout of this build. */
-using FwdSmem = ForwardSmem<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_FWD, BC_FWD, DC_FWD>;
-/** Backward layout of this build. */
-using BwdSmem = BackwardSmem<HEAD_DIM_V_FWD, CUBE_M_FWD, BR_BWD, BC_BWD, DC_BWD>;
+/** Forward layout of a KernelConfig. */
+template <typename Config>
+using FwdSmem = ForwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC, Config::DC>;
+/** Backward layout of a KernelConfig. */
+template <typename Config>
+using BwdSmem = BackwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC, Config::DC>;
 
-static_assert(FwdSmem::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
-static_assert(BwdSmem::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
+static_assert(FwdSmem<Config64>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
+static_assert(BwdSmem<Config64>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
+static_assert(FwdSmem<Config128>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
+static_assert(BwdSmem<Config128>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
 
 /**
  * Opts a kernel in to the shared memory it needs (https://leimao.github.io/blog/CUDA-Shared-Memory-Capacity).

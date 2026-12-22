@@ -22,6 +22,7 @@ Attention options:
 | Option | Meaning | Attention |
 |---|---|---|
 | `--score` | Attention score, selects `morpho` by itself: `soft_hamming` (default), `shared`, `separate`, `product_jaccard`, `weighted_l1` or `minmax_jaccard` | Morphottention |
-| `--scale` | Softmax scale, 0.125 by default. The Jaccard scores need a larger one | Morphottention |
+| `--cube-m` | Cube width per head, from 1 to 128. 64 by default | Morphottention |
+| `--scale` | Softmax scale, `cube_m**-0.5` by default. The Jaccard scores need a larger one | Morphottention |
 | `--mask-diag` | Tokens do not attend to themselves | both |
 | `--causal` | Tokens only attend to themselves and earlier tokens. The class token comes first, so it then sees no patches and the classifier cannot learn | both |

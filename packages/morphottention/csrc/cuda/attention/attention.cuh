@@ -43,8 +43,8 @@ namespace impl = sm120;
  * @param N          sequence length
  * @param D          model dimension
  * @param H          number of heads
- * @param cube_m     cube width per head, must match the build
- * @param head_dim_v value width per head, must match the build
+ * @param cube_m     cube width per head, 64 or 128
+ * @param head_dim_v value width per head, the same as cube_m
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens
@@ -82,8 +82,8 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
  * @param N          sequence length
  * @param D          model dimension
  * @param H          number of heads
- * @param cube_m     cube width per head, must match the build
- * @param head_dim_v value width per head, must match the build
+ * @param cube_m     cube width per head, 64 or 128
+ * @param head_dim_v value width per head, the same as cube_m
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens

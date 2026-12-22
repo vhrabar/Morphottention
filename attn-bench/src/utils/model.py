@@ -19,7 +19,7 @@ def apply_overrides(runtime: Runtime, args: argparse.Namespace) -> Runtime:
 
     attention = {
         name: getattr(args, name)
-        for name in ("attention", "score", "scale", "causal", "mask_diag")
+        for name in ("attention", "cube_m", "score", "scale", "causal", "mask_diag")
         if getattr(args, name) is not None
     }
     if "score" in attention:

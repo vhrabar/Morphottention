@@ -44,7 +44,8 @@ pip install torch --extra-index-url https://pypi.nvidia.com/nvtorch_oot/
 
 Drop-in self-attention module. Inputs must be CUDA tensors; the module defaults to `float16`.
 To train with autocast and a `GradScaler`, pass `dtype=torch.float32`: the weights stay `float32`, and only the kernels compute in `float16`.
-The kernels are built for `cube_m=64` and 64 values per head, so `dim` must be `64 * num_heads`.
+`cube_m` and the values per head, `dim / num_heads`, can be anything from 1 to 128.
+The kernels are built for 64 and 128, and other sizes are padded to the next one. So sizes up to 64 are as fast as 64, and larger ones, which need smaller tiles, as slow as 128.
 
 ```python
 import torch
@@ -53,7 +54,7 @@ from morphottention import MorphoAttention
 attn = MorphoAttention(
     dim=256,  # model dimension D
     num_heads=4,  # number of attention heads H
-    cube_m=64,  # hypercube width per head
+    cube_m=64,  # hypercube width per head (<=128)
     scale=1.0,  # softmax temperature
     causal=False,  # causal masking flag
     mask_diag=False,  # keep tokens from attending to themselves

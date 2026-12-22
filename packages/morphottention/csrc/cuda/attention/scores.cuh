@@ -22,11 +22,12 @@ struct DotPair {
      * @tparam BR     query rows
      * @tparam BC     key rows
      * @tparam CUBE_M cube width per head
+     * @tparam WARPS  warps per block
      * @param r output [BR, BC]
      * @param q query codes [BR, CUBE_M]
      * @param k key codes [BC, CUBE_M]
      */
-    template <int BR, int BC, int CUBE_M>
+    template <int BR, int BC, int CUBE_M, int WARPS>
     static __device__ __forceinline__ void forward(float* __restrict__ r, const __half* __restrict__ q,
                                                    const __half* __restrict__ k) {
         arch::impl::matmul<BR, BC, WARPS, true>(r, q, k, CUBE_M, CUBE_M, CUBE_M, BC);
@@ -38,13 +39,14 @@ struct DotPair {
      * @tparam BR     query rows
      * @tparam BC     key rows
      * @tparam CUBE_M cube width per head
+     * @tparam WARPS  warps per block
      * @param dq gradient of q, added to [BR, CUBE_M]
      * @param dk gradient of k, overwritten [BC, CUBE_M]
      * @param dr gradient of r [BR, BC]
      * @param q  query codes [BR, CUBE_M]
      * @param k  key codes [BC, CUBE_M]
      */
-    template <int BR, int BC, int CUBE_M>
+    template <int BR, int BC, int CUBE_M, int WARPS>
     static __device__ __forceinline__ void backward(float* __restrict__ dq, float* __restrict__ dk,
                                                     const __half* __restrict__ dr, const __half* __restrict__ q,
                                                     const __half* __restrict__ k) {
@@ -67,11 +69,12 @@ struct L1Pair {
      * @tparam BR     query rows
      * @tparam BC     key rows
      * @tparam CUBE_M cube width per head
+     * @tparam WARPS  warps per block
      * @param r output [BR, BC]
      * @param q query codes [BR, CUBE_M]
      * @param k key codes [BC, CUBE_M]
      */
-    template <int BR, int BC, int CUBE_M>
+    template <int BR, int BC, int CUBE_M, int WARPS>
     static __device__ __forceinline__ void forward(float* __restrict__ r, const __half* __restrict__ q,
                                                    const __half* __restrict__ k) {
         kernelkit::cuda::l1_tile<BR, BC, CUBE_M>(r, q, k);
@@ -83,13 +86,14 @@ struct L1Pair {
      * @tparam BR     query rows
      * @tparam BC     key rows
      * @tparam CUBE_M cube width per head
+     * @tparam WARPS  warps per block
      * @param dq gradient of q, added to [BR, CUBE_M]
      * @param dk gradient of k, overwritten [BC, CUBE_M]
      * @param dr gradient of r [BR, BC]
      * @param q  query codes [BR, CUBE_M]
      * @param k  key codes [BC, CUBE_M]
      */
-    template <int BR, int BC, int CUBE_M>
+    template <int BR, int BC, int CUBE_M, int WARPS>
     static __device__ __forceinline__ void backward(float* __restrict__ dq, float* __restrict__ dk,
                                                     const __half* __restrict__ dr, const __half* __restrict__ q,
                                                     const __half* __restrict__ k) {

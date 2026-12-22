@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument(
         "--score", default=None, help="Morphottention score, e.g. shared or weighted_l1, implies --attention morpho"
     )
+    parser.add_argument("--cube-m", type=int, default=None, help="Morphottention cube width per head, 1 to 128")
     parser.add_argument("--scale", type=float, default=None, help="Morphottention softmax scale")
     parser.add_argument(
         "--causal", action=argparse.BooleanOptionalAction, default=None, help="only attend to earlier tokens"

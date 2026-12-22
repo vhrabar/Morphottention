@@ -15,14 +15,15 @@ class MultiHeadSelfAttention(nn.Module):
         num_heads: int,
         dropout: float = 0.0,
         *,
+        cube_m: int | None = None,
         score: str | None = None,
         scale: float | None = None,
         causal: bool = False,
         mask_diag: bool = False,
     ) -> None:
         super().__init__()
-        if score is not None or scale is not None:
-            raise ValueError("score and scale only apply to Morphottention, use --attention morpho")
+        if cube_m is not None or score is not None or scale is not None:
+            raise ValueError("cube_m, score and scale only apply to Morphottention, use --attention morpho")
         self.name = "attention"
 
         self.num_heads = num_heads

@@ -11,11 +11,10 @@ class MultiHeadSelfAttention(nn.Module):
     wrapper for custom Multi-Head Self-Attention implemntations
     """
 
-    HEAD_DIM = 64
     CUBE_M = 64
 
     # fmt: off
-    def __init__(self, dim: int, num_heads: int, dropout: float = 0.0,*, cube_m: int = CUBE_M,
+    def __init__(self, dim: int, num_heads: int, dropout: float = 0.0,*, cube_m: int | None = None,
                  scale: float | None = None, causal: bool = False, mask_diag: bool = False,
                  score: str | None = None) -> None:
         # fmt: on
@@ -24,9 +23,9 @@ class MultiHeadSelfAttention(nn.Module):
         self.num_heads = num_heads
         self.head_dim = dim // num_heads
 
-        self.cube_m = cube_m
+        self.cube_m = cube_m if cube_m is not None else self.CUBE_M
 
-        self.scale = scale if scale is not None else cube_m**-0.5
+        self.scale = scale if scale is not None else self.cube_m**-0.5
         self.causal = causal
         self.mask_diag = mask_diag
         self.score = score if score is not None else "soft_hamming"
@@ -34,7 +33,7 @@ class MultiHeadSelfAttention(nn.Module):
         self.attn = MorphoAttention(
             dim,
             num_heads,
-            cube_m,
+            self.cube_m,
             scale=self.scale,
             causal=causal,
             mask_diag=mask_diag,

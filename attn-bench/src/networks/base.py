@@ -30,6 +30,7 @@ class ViT(nn.Module):
             params.dropout,
             attention_cls=attention_class(params.attention),
             attention_kwargs={
+                "cube_m": params.cube_m,
                 "score": params.score,
                 "scale": params.scale,
                 "causal": params.causal,
