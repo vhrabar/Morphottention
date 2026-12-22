@@ -1,11 +1,97 @@
 #ifndef MORPHOTTENTION_SCORES_CUH
 #define MORPHOTTENTION_SCORES_CUH
 
+#include "attention.cuh"
 #include "cuda/morfology/cube.cuh"
 
 #include <cuda_runtime.h>
 
+#include <kernelkit/cuda/l1_tile.cuh>
+
 namespace morph {
+
+/**
+ * Pair term r = sum_c q_c * k_c, computed on the tensor cores.
+ */
+struct DotPair {
+    /**
+     * Pair terms of two tiles. The caller synchronizes before and after.
+     *
+     * @tparam BR     query rows
+     * @tparam BC     key rows
+     * @tparam CUBE_M cube width per head
+     * @param r output [BR, BC]
+     * @param q query codes [BR, CUBE_M]
+     * @param k key codes [BC, CUBE_M]
+     */
+    template <int BR, int BC, int CUBE_M>
+    static __device__ __forceinline__ void forward(float* __restrict__ r, const __half* __restrict__ q,
+                                                   const __half* __restrict__ k) {
+        arch::impl::matmul<BR, BC, WARPS, true>(r, q, k, CUBE_M, CUBE_M, CUBE_M, BC);
+    }
+
+    /**
+     * Gradients of the codes. The caller synchronizes before and after.
+     *
+     * @tparam BR     query rows
+     * @tparam BC     key rows
+     * @tparam CUBE_M cube width per head
+     * @param dq gradient of q, added to [BR, CUBE_M]
+     * @param dk gradient of k, overwritten [BC, CUBE_M]
+     * @param dr gradient of r [BR, BC]
+     * @param q  query codes [BR, CUBE_M]
+     * @param k  key codes [BC, CUBE_M]
+     */
+    template <int BR, int BC, int CUBE_M>
+    static __device__ __forceinline__ void backward(float* __restrict__ dq, float* __restrict__ dk,
+                                                    const __half* __restrict__ dr, const __half* __restrict__ q,
+                                                    const __half* __restrict__ k) {
+        // dq += dr @ k
+        arch::impl::matmul<BR, CUBE_M, WARPS, false, false, true>(dq, dr, k, BC, BC, CUBE_M, CUBE_M);
+        // dk = dr.T @ q
+        arch::impl::matmul<BC, CUBE_M, WARPS, false, true>(dk, dr, q, BR, BC, CUBE_M, CUBE_M);
+    }
+};
+
+/**
+ * Pair term r = sum_c |q_c - k_c|, computed by the KernelKit tile functions.
+ */
+struct L1Pair {
+    /**
+     * Pair terms of two tiles. The caller synchronizes before and after.
+     *
+     * @tparam BR     query rows
+     * @tparam BC     key rows
+     * @tparam CUBE_M cube width per head
+     * @param r output [BR, BC]
+     * @param q query codes [BR, CUBE_M]
+     * @param k key codes [BC, CUBE_M]
+     */
+    template <int BR, int BC, int CUBE_M>
+    static __device__ __forceinline__ void forward(float* __restrict__ r, const __half* __restrict__ q,
+                                                   const __half* __restrict__ k) {
+        kernelkit::cuda::l1_tile<BR, BC, CUBE_M>(r, q, k);
+    }
+
+    /**
+     * Gradients of the codes. The caller synchronizes before and after.
+     *
+     * @tparam BR     query rows
+     * @tparam BC     key rows
+     * @tparam CUBE_M cube width per head
+     * @param dq gradient of q, added to [BR, CUBE_M]
+     * @param dk gradient of k, overwritten [BC, CUBE_M]
+     * @param dr gradient of r [BR, BC]
+     * @param q  query codes [BR, CUBE_M]
+     * @param k  key codes [BC, CUBE_M]
+     */
+    template <int BR, int BC, int CUBE_M>
+    static __device__ __forceinline__ void backward(float* __restrict__ dq, float* __restrict__ dk,
+                                                    const __half* __restrict__ dr, const __half* __restrict__ q,
+                                                    const __half* __restrict__ k) {
+        kernelkit::cuda::l1_tile_backward<BR, BC, CUBE_M, true>(dq, dk, dr, q, k);
+    }
+};
 
 /**
  * Soft Hamming score
@@ -13,6 +99,7 @@ namespace morph {
  */
 struct SoftHamming {
     using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
+    using Pair = DotPair;                       /**< computes r and its gradients */
 
     static constexpr bool LINEAR = true;   /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 2.0f;     /**< derivative of the score with respect to r */
@@ -37,6 +124,7 @@ struct SoftHamming {
  */
 struct ProductJaccard {
     using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
+    using Pair = DotPair;                       /**< computes r and its gradients */
 
     static constexpr bool LINEAR = false; /**< the derivatives depend on the pair */
 
@@ -86,6 +174,7 @@ struct ProductJaccard {
  */
 struct Shared {
     using Proj = Cube<CubeProjection::Identity>; /**< keeps the projected tokens as they are */
+    using Pair = DotPair;                        /**< computes r and its gradients */
 
     static constexpr bool LINEAR = true;  /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 1.0f;    /**< derivative of the score with respect to r */
@@ -109,6 +198,7 @@ struct Shared {
  */
 struct Separate {
     using Proj = Cube<CubeProjection::Identity>; /**< keeps the projected tokens as they are */
+    using Pair = DotPair;                        /**< computes r and its gradients */
 
     static constexpr bool LINEAR = true;  /**< the derivatives are the constants D_R and D_BIAS */
     static constexpr float D_R = 1.0f;    /**< derivative of the score with respect to r */
@@ -122,6 +212,29 @@ struct Separate {
      */
     static __device__ __forceinline__ float value(const float r, float, float) {
         return r;
+    }
+};
+
+/**
+ * Weighted L1 score
+ * the negative distance -sum_c w_c * |a_c - b_c|.
+ */
+struct WeightedL1 {
+    using Proj = Cube<CubeProjection::Sigmoid>; /**< maps the projected tokens into the cube */
+    using Pair = L1Pair;                        /**< computes r and its gradients */
+
+    static constexpr bool LINEAR = true;  /**< the derivatives are the constants D_R and D_BIAS */
+    static constexpr float D_R = -1.0f;   /**< derivative of the score with respect to r */
+    static constexpr float D_BIAS = 0.0f; /**< derivative of the score with respect to either bias */
+
+    /**
+     * Score of one query and key pair, before scaling.
+     *
+     * @param r distance of the weighted codes, sum_c |w_c * a_c - w_c * b_c|
+     * @return -r
+     */
+    static __device__ __forceinline__ float value(const float r, float, float) {
+        return -r;
     }
 };
 

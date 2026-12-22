@@ -13,6 +13,7 @@ enum class ScoreKind : int64_t {
     Shared = 1,         /**< morph::Shared */
     Separate = 2,       /**< morph::Separate */
     ProductJaccard = 3, /**< morph::ProductJaccard */
+    WeightedL1 = 4,     /**< morph::WeightedL1 */
 };
 
 } // namespace morph
