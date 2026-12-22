@@ -21,7 +21,7 @@ using torch::stable::Tensor;
  * @param H        number of heads
  * @param cube_m   cube width per head
  * @param scale    softmax scale
- * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param causal   whether a token only attends to itself and earlier tokens
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
  * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
@@ -48,7 +48,7 @@ std::vector<Tensor> forward(const Tensor& X, const Tensor& W_phi, const Tensor& 
  * @param H        number of heads
  * @param cube_m   cube width per head
  * @param scale    softmax scale
- * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param causal   whether a token only attends to itself and earlier tokens
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
  * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
@@ -74,7 +74,7 @@ std::vector<Tensor> backward(const Tensor& grad_out, const Tensor& X, const Tens
  * @param H        number of heads
  * @param cube_m   cube width per head
  * @param scale    softmax scale
- * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param causal   whether a token only attends to itself and earlier tokens
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
  * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores
@@ -103,7 +103,7 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
  * @param H        number of heads
  * @param cube_m   cube width per head
  * @param scale    softmax scale
- * @param causal   accepted but ignored, causal masking is set at build time with MORPHO_CAUSAL
+ * @param causal   whether a token only attends to itself and earlier tokens
  * @param score    score to use, a value of morph::ScoreKind
  * @param W_k      key projection [D, H * cube_m], given for the separate score and only for it
  * @param scales   scale of each head, multiplied by scale [H], fp32, optional and only for the Jaccard scores

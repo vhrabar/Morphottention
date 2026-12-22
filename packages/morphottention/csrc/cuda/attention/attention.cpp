@@ -119,7 +119,7 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
         static_cast<__half*>(out.mutable_data_ptr()), lse.mutable_data_ptr<float>(), static_cast<int>(B),
         static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
         static_cast<int>(head_dim_v), static_cast<float>(scale),
-        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, static_cast<morph::ScoreKind>(score),
+        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, causal, static_cast<morph::ScoreKind>(score),
         current_stream(device));
 
     return {out, lse};
@@ -189,7 +189,7 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
         dW_V.mutable_data_ptr<float>(), d_scales.has_value() ? d_scales->mutable_data_ptr<float>() : nullptr,
         static_cast<int>(B), static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
         static_cast<int>(head_dim_v), static_cast<float>(scale),
-        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, static_cast<morph::ScoreKind>(score),
+        scales.has_value() ? scales->const_data_ptr<float>() : nullptr, causal, static_cast<morph::ScoreKind>(score),
         current_stream(device));
 
     std::vector<Tensor> grads = {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),

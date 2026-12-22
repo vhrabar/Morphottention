@@ -98,13 +98,6 @@ constexpr int DC_BWD = KERNEL_DC_BWD;
 /** Shared memory limit per block in bytes. The default is what consumer Blackwell (sm_120) allows, 99 KiB. */
 constexpr int SMEM_BUDGET = KERNEL_SMEM_BUDGET;
 
-#ifndef MORPHO_CAUSAL
-/** Build flag for CAUSAL. */
-#define MORPHO_CAUSAL 0
-#endif
-/** Whether a token only attends to itself and earlier tokens. */
-constexpr bool CAUSAL = (MORPHO_CAUSAL != 0);
-
 #ifndef MORPHO_MASK_DIAG
 /** Build flag for MASK_DIAG. */
 #define MORPHO_MASK_DIAG 0
