@@ -531,21 +531,31 @@ __global__ __launch_bounds__(Config::BLOCK_SIZE) void morpho_attention_backward_
 }
 
 /**
- * Calls launch with the policy of a score and the sizes for a width, so that both launchers share one list of kernels.
+ * Calls launch with the policy of a score and the config of the given sizes, so that both launchers share one list of
+ * kernels.
  *
  * @tparam Launch type of launch
- * @param score  score to use
- * @param width  width per head, 64 or 128
- * @param launch callable that takes a score policy and a KernelConfig, both only for their type
- * @throws std::runtime_error on an unknown score
+ * @param score      score to use
+ * @param cube_m     cube width per head
+ * @param head_dim_v value width per head
+ * @param launch     callable that takes a score policy and a KernelConfig, both only for their type
+ * @throws std::runtime_error on an unknown score or if there is no kernel for the sizes
  */
 template <typename Launch>
-static void dispatch(const morph::ScoreKind score, const int width, const Launch& launch) {
+static void dispatch(const morph::ScoreKind score, const int cube_m, const int head_dim_v, const Launch& launch) {
     const auto with_policy = [&](auto policy) {
-        if (width == Config64::CUBE_M) {
-            launch(policy, Config64{});
+        const auto fits = [&](auto config) {
+            return cube_m == decltype(config)::CUBE_M && head_dim_v == decltype(config)::HEAD_DIM_V;
+        };
+        if (fits(Config64x64{})) {
+            launch(policy, Config64x64{});
+        } else if (fits(Config128x64{})) {
+            launch(policy, Config128x64{});
+        } else if (fits(Config128x128{})) {
+            launch(policy, Config128x128{});
         } else {
-            launch(policy, Config128{});
+            STD_TORCH_CHECK(false, "there are kernels for (cube_m, D / H) of (64, 64), (128, 64) and (128, 128), got (",
+                            cube_m, ", ", head_dim_v, ")");
         }
     };
     switch (score) {
@@ -622,12 +632,9 @@ void attention_forward_kernel_launcher(const __half* X, const __half* W_phi, con
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    STD_TORCH_CHECK(cube_m == head_dim_v && (cube_m == Config64::CUBE_M || cube_m == Config128::CUBE_M),
-                    "the kernels take cube_m and D / H of 64 or of 128, both the same, got ", cube_m, " and ",
-                    head_dim_v);
     STD_TORCH_CHECK(X && W_phi && W_k && gate_q && gate_k && W_V && out && lse, "Null pointer");
 
-    dispatch(score, cube_m, [&](auto policy, auto config) {
+    dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
         launch_forward<decltype(policy), decltype(config)>(X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, B, N, D, H,
                                                            scale, scales, causal, mask_diag, stream);
     });
@@ -697,14 +704,11 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* X,
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    STD_TORCH_CHECK(cube_m == head_dim_v && (cube_m == Config64::CUBE_M || cube_m == Config128::CUBE_M),
-                    "the kernels take cube_m and D / H of 64 or of 128, both the same, got ", cube_m, " and ",
-                    head_dim_v);
     STD_TORCH_CHECK(grad_out && X && W_phi && W_k && gate_q && gate_k && W_V && out && lse, "Null input pointer");
     STD_TORCH_CHECK(dX && dW_phi && dW_k && d_gate_q && d_gate_k && dW_V, "Null grad pointer");
     STD_TORCH_CHECK((scales == nullptr) == (d_scales == nullptr), "scales and d_scales go together");
 
-    dispatch(score, cube_m, [&](auto policy, auto config) {
+    dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
         launch_backward<decltype(policy), decltype(config)>(grad_out, X, W_phi, W_k, gate_q, gate_k, W_V, out, lse, dX,
                                                             dW_phi, dW_k, d_gate_q, d_gate_k, dW_V, d_scales, B, N, D,
                                                             H, scale, scales, causal, mask_diag, stream);

@@ -30,23 +30,23 @@ JACCARD = {"product_jaccard", "minmax_jaccard"}
 L1 = {"weighted_l1", "minmax_jaccard"}
 
 
-# Widths per head that the kernels are compiled for, see KernelConfig
-KERNEL_WIDTHS = (64, 128)
+# Sizes per head (cube_m, values) that the kernels are compiled for, see KernelConfig, fastest first
+KERNEL_SIZES = ((64, 64), (128, 64), (128, 128))
 
 
-def _kernel_width(dim: int, num_heads: int, cube_m: int) -> int:
+def _kernel_size(dim: int, num_heads: int, cube_m: int) -> tuple[int, int]:
     """
-    Smallest kernel that fits the cube and the values of a head.
+    Fastest kernel that fits the cube and the values of a head.
     """
     if dim % num_heads != 0:
         raise ValueError(f"dim ({dim}) must be divisible by num_heads ({num_heads})")
     head_dim = dim // num_heads
-    largest = KERNEL_WIDTHS[-1]
-    if not 1 <= cube_m <= largest:
-        raise ValueError(f"cube_m must be between 1 and {largest}, got {cube_m}")
-    if not 1 <= head_dim <= largest:
-        raise ValueError(f"dim / num_heads must be between 1 and {largest}, got {head_dim}")
-    return next(width for width in KERNEL_WIDTHS if width >= max(cube_m, head_dim))
+    max_cube, max_values = KERNEL_SIZES[-1]
+    if not 1 <= cube_m <= max_cube:
+        raise ValueError(f"cube_m must be between 1 and {max_cube}, got {cube_m}")
+    if not 1 <= head_dim <= max_values:
+        raise ValueError(f"dim / num_heads must be between 1 and {max_values}, got {head_dim}")
+    return next((cube, values) for cube, values in KERNEL_SIZES if cube_m <= cube and head_dim <= values)
 
 
 def _pad_heads(w: torch.Tensor, num_heads: int, width: int, rows: int) -> torch.Tensor:
@@ -198,7 +198,7 @@ class MorphoAttention(nn.Module):
     ) -> None:
         super().__init__()
         # Reject bad sizes and unknown names here instead of in the first forward pass.
-        _kernel_width(dim, num_heads, cube_m)
+        _kernel_size(dim, num_heads, cube_m)
         _score_id(score)
 
         self.dim = dim
@@ -281,12 +281,12 @@ def morpho_attention(
     :returns: the attention output in the type of ``x``, differentiable w.r.t. ``x``.
     """
     batch, tokens, dim = x.shape
-    width = _kernel_width(dim, num_heads, cube_m)
+    kernel_cube, kernel_values = _kernel_size(dim, num_heads, cube_m)
     head_dim = dim // num_heads
     dtype = x.dtype
 
     gate_q, gate_k = _kernel_gates(score, gate_q, gate_k)
-    padded = cube_m != width or head_dim != width
+    padded = (cube_m, head_dim) != (kernel_cube, kernel_values)
     if padded:
         # Features of weight 0 do not change the score, and the padded values are cut off below. The kernels check the
         # padded shapes, so the original ones are checked here.
@@ -301,13 +301,13 @@ def morpho_attention(
             if tensor is not None and tensor.shape != shape:
                 raise ValueError(f"{name} must have shape {shape}, got {tuple(tensor.shape)}")
 
-        rows = num_heads * width
+        rows = num_heads * kernel_values
         x = nn.functional.pad(x, (0, rows - dim))
-        W_phi = _pad_heads(W_phi, num_heads, width, rows)
-        W_k = _pad_heads(W_k, num_heads, width, rows) if W_k is not None else None
-        W_V = _pad_heads(W_V, num_heads, width, rows)
-        gate_q = nn.functional.pad(gate_q, (0, width - cube_m))
-        gate_k = nn.functional.pad(gate_k, (0, width - cube_m))
+        W_phi = _pad_heads(W_phi, num_heads, kernel_cube, rows)
+        W_k = _pad_heads(W_k, num_heads, kernel_cube, rows) if W_k is not None else None
+        W_V = _pad_heads(W_V, num_heads, kernel_values, rows)
+        gate_q = nn.functional.pad(gate_q, (0, kernel_cube - cube_m))
+        gate_k = nn.functional.pad(gate_k, (0, kernel_cube - cube_m))
 
     # The kernels only take fp16. The casts come last, because autocast computes the softplus of the gates in fp32.
     half = torch.float16
@@ -318,7 +318,7 @@ def morpho_attention(
         gate_k.to(half),
         W_V.to(half),
         num_heads,
-        width,
+        kernel_cube,
         scale,
         causal,
         _score_id(score),
@@ -327,5 +327,5 @@ def morpho_attention(
         mask_diag,
     )
     if padded:
-        out = out.reshape(batch, tokens, num_heads, width)[..., :head_dim].reshape(batch, tokens, dim)
+        out = out.reshape(batch, tokens, num_heads, kernel_values)[..., :head_dim].reshape(batch, tokens, dim)
     return out.to(dtype)

@@ -38,7 +38,13 @@ The package exposes an `nn.Module` (`MorphoAttention`), a functional entry point
 All inputs must be CUDA tensors; the module defaults to `float16`.
 To train with autocast and a `GradScaler`, pass `dtype=torch.float32`: the weights stay `float32`, and only the kernels compute in `float16`.
 `cube_m` and the values per head, `dim / num_heads`, can be anything from 1 to 128.
-The kernels are built for 64 and 128, and other sizes are padded to the next one. So sizes up to 64 are as fast as 64, and larger ones, which need smaller tiles, as slow as 128.
+Smaller sizes are padded to the next kernel, so they are not faster:
+
+| Kernel (`cube_m` / values per head) | Used for | Time at the same number of heads |
+|---|---|---|
+| 64 / 64 | both up to 64 | 1x |
+| 128 / 64 | `cube_m` above 64 | about 3.5x |
+| 128 / 128 | more than 64 values per head | about 8x |
 
 ### As an `nn.Module`
 
@@ -139,7 +145,7 @@ For product Jaccard (score `3`) and min/max Jaccard (score `5`), pass positive g
 
 For weighted L1 (score `4`) and min/max Jaccard (score `5`), `morpho_attention` takes positive gates like the other scores do, but `MorphoAttentionFunction.apply` expects the product `gate_q * gate_k` as both gates.
 
-`MorphoAttentionFunction.apply` does not pad: `cube_m` and `D / H` must both be 64 or both be 128, and all tensors except `scales` must be `float16`.
+`MorphoAttentionFunction.apply` does not pad: `cube_m` and `D / H` must match one of the kernels above exactly, and all tensors except `scales` must be `float16`.
 
 With `mask_diag=True` tokens do not attend to themselves. In `MorphoAttentionFunction.apply` it is the last argument, after `W_k` and `scales`. A token that has nothing left to attend to, like the first one when `causal=True` as well, outputs 0.
 
