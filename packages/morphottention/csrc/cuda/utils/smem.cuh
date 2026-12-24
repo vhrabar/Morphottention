@@ -30,30 +30,25 @@ constexpr size_t smem_max(const size_t a, const size_t b) {
  * @tparam CUBE_M     cube width per head
  * @tparam BR         query rows per block
  * @tparam BC         key/value rows per tile
- * @tparam DC         token features staged at a time
  */
-template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
+template <int HEAD_DIM_V, int CUBE_M, int BR, int BC>
 struct ForwardSmem {
     static constexpr size_t H = 2;                               /**< bytes per fp16 value */
     static constexpr size_t F = sizeof(float);                   /**< bytes per fp32 value */
-    static constexpr size_t ROWS = smem_max(BR, BC);             /**< rows of the larger token tile */
     static constexpr size_t TILE = static_cast<size_t>(BR) * BC; /**< elements of a score tile */
-    static constexpr size_t CHUNK = ROWS * DC;                   /**< elements of a token chunk */
 
-    static constexpr size_t Q = 0;                              /**< q codes [BR, CUBE_M] */
-    static constexpr size_t K = Q + H * BR * CUBE_M;            /**< k codes [BC, CUBE_M] */
-    static constexpr size_t V = K + H * BC * CUBE_M;            /**< V tile [BC, HEAD_DIM_V] */
-    static constexpr size_t XT = V + H * BC * HEAD_DIM_V;       /**< token chunk [ROWS, DC] */
-    static constexpr size_t P = XT;                             /**< P tile [BR, BC] */
-    static constexpr size_t S = XT + H * smem_max(TILE, CHUNK); /**< S [BR, BC], Z/V fp32 stage */
-    static constexpr size_t O =
-        S + F * smem_max(TILE, (ROWS * CUBE_M) + (BC * HEAD_DIM_V)); /**< O acc [BR, HEAD_DIM_V] */
-    static constexpr size_t MAX = O + F * BR * HEAD_DIM_V;           /**< running row maxima [BR] */
-    static constexpr size_t LSE = MAX + F * BR;                      /**< running softmax denominators [BR] */
-    static constexpr size_t CORR = LSE + F * BR;                     /**< rescaling of earlier tiles [BR] */
-    static constexpr size_t QBIAS = CORR + F * BR;                   /**< query biases [BR] */
-    static constexpr size_t CBIAS = QBIAS + F * BR;                  /**< key biases [BC] */
-    static constexpr size_t BYTES = CBIAS + F * BC;                  /**< total size */
+    static constexpr size_t Q = 0;                         /**< q codes [BR, CUBE_M] */
+    static constexpr size_t K = Q + H * BR * CUBE_M;       /**< k codes [BC, CUBE_M] */
+    static constexpr size_t V = K + H * BC * CUBE_M;       /**< V tile [BC, HEAD_DIM_V] */
+    static constexpr size_t P = V + H * BC * HEAD_DIM_V;   /**< P tile [BR, BC] */
+    static constexpr size_t S = P + H * TILE;              /**< S [BR, BC] */
+    static constexpr size_t O = S + F * TILE;              /**< O acc [BR, HEAD_DIM_V] */
+    static constexpr size_t MAX = O + F * BR * HEAD_DIM_V; /**< running row maxima [BR] */
+    static constexpr size_t LSE = MAX + F * BR;            /**< running softmax denominators [BR] */
+    static constexpr size_t CORR = LSE + F * BR;           /**< rescaling of earlier tiles [BR] */
+    static constexpr size_t QBIAS = CORR + F * BR;         /**< query biases [BR] */
+    static constexpr size_t CBIAS = QBIAS + F * BR;        /**< key biases [BC] */
+    static constexpr size_t BYTES = CBIAS + F * BC;        /**< total size */
 };
 
 /**
@@ -63,45 +58,38 @@ struct ForwardSmem {
  * @tparam CUBE_M     cube width per head
  * @tparam BR         query rows per block
  * @tparam BC         key/value rows per tile
- * @tparam DC         token features staged at a time
  */
-template <int HEAD_DIM_V, int CUBE_M, int BR, int BC, int DC>
+template <int HEAD_DIM_V, int CUBE_M, int BR, int BC>
 struct BackwardSmem {
     static constexpr size_t H = 2;                               /**< bytes per fp16 value */
     static constexpr size_t F = sizeof(float);                   /**< bytes per fp32 value */
-    static constexpr size_t ROWS = smem_max(BR, BC);             /**< rows of the larger token tile */
     static constexpr size_t TILE = static_cast<size_t>(BR) * BC; /**< elements of a score tile */
-    static constexpr size_t CHUNK = ROWS * DC;                   /**< elements of a token chunk */
-    static constexpr size_t COLS = smem_max(CUBE_M, HEAD_DIM_V); /**< columns of the wider projection */
+    static constexpr size_t COLS = smem_max(CUBE_M, HEAD_DIM_V); /**< columns of the wider of dV and dK */
 
-    static constexpr size_t Q = 0;                             /**< q codes [BR, CUBE_M] */
-    static constexpr size_t DO = Q + H * BR * CUBE_M;          /**< dO tile [BR, HEAD_DIM_V] */
-    static constexpr size_t K = DO + H * BR * HEAD_DIM_V;      /**< k codes [BC, CUBE_M] */
-    static constexpr size_t DZ = K;                            /**< dZ [ROWS, CUBE_M] */
-    static constexpr size_t Z = K + H * ROWS * CUBE_M;         /**< Z fp16 [ROWS, CUBE_M] */
-    static constexpr size_t V = Z + H * ROWS * CUBE_M;         /**< V tile [BC, HEAD_DIM_V] */
-    static constexpr size_t DV = V;                            /**< dV [BC, HEAD_DIM_V] */
-    static constexpr size_t P = V + H * BC * HEAD_DIM_V;       /**< P, then dS_raw [BR, BC] */
-    static constexpr size_t XT = P;                            /**< token chunk [ROWS, DC] */
-    static constexpr size_t S = P + H * smem_max(TILE, CHUNK); /**< S/dP/dS [BR, BC], Z stage, dW stage [DC, COLS] */
-    static constexpr size_t T =
-        S + F * smem_max(TILE, smem_max(ROWS, DC) * COLS);          /**< V stage, dV, dK, dX [ROWS, DC] */
-    static constexpr size_t DQ = T + F * ROWS * smem_max(COLS, DC); /**< dq_code acc [BR, CUBE_M] */
-    static constexpr size_t LSE = DQ + F * BR * CUBE_M;             /**< log2 softmax denominators [BR] */
-    static constexpr size_t DELTA = LSE + F * BR;                   /**< dO . O per row [BR] */
-    static constexpr size_t QBIAS = DELTA + F * BR;                 /**< query biases [BR] */
-    static constexpr size_t DQBIAS = QBIAS + F * BR;                /**< gradient of the query biases [BR] */
-    static constexpr size_t CBIAS = DQBIAS + F * BR;                /**< key biases [BC] */
-    static constexpr size_t DCBIAS = CBIAS + F * BC;                /**< gradient of the key biases [BC] */
-    static constexpr size_t BYTES = DCBIAS + F * BC;                /**< total size */
+    static constexpr size_t Q = 0;                        /**< q codes [BR, CUBE_M] */
+    static constexpr size_t DO = Q + H * BR * CUBE_M;     /**< dO tile [BR, HEAD_DIM_V] */
+    static constexpr size_t K = DO + H * BR * HEAD_DIM_V; /**< k codes [BC, CUBE_M] */
+    static constexpr size_t V = K + H * BC * CUBE_M;      /**< V tile [BC, HEAD_DIM_V] */
+    static constexpr size_t P = V + H * BC * HEAD_DIM_V;  /**< P, then dS_raw [BR, BC] */
+    static constexpr size_t S = P + H * TILE;             /**< S/dP/dS [BR, BC] */
+    static constexpr size_t T = S + F * TILE;             /**< dV [BC, HEAD_DIM_V], S_raw [BR, BC], dK [BC, CUBE_M] */
+    static constexpr size_t DQ =
+        T + F * smem_max(TILE, static_cast<size_t>(BC) * COLS); /**< dq_code acc [BR, CUBE_M] */
+    static constexpr size_t LSE = DQ + F * BR * CUBE_M;         /**< log2 softmax denominators [BR] */
+    static constexpr size_t DELTA = LSE + F * BR;               /**< dO . O per row [BR] */
+    static constexpr size_t QBIAS = DELTA + F * BR;             /**< query biases [BR] */
+    static constexpr size_t DQBIAS = QBIAS + F * BR;            /**< gradient of the query biases [BR] */
+    static constexpr size_t CBIAS = DQBIAS + F * BR;            /**< key biases [BC] */
+    static constexpr size_t DCBIAS = CBIAS + F * BC;            /**< gradient of the key biases [BC] */
+    static constexpr size_t BYTES = DCBIAS + F * BC;            /**< total size */
 };
 
 /** Forward layout of a KernelConfig. */
 template <typename Config>
-using FwdSmem = ForwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC, Config::DC>;
+using FwdSmem = ForwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC>;
 /** Backward layout of a KernelConfig. */
 template <typename Config>
-using BwdSmem = BackwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC, Config::DC>;
+using BwdSmem = BackwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC>;
 
 static_assert(FwdSmem<Config64x64>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
 static_assert(BwdSmem<Config64x64>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");

@@ -46,8 +46,8 @@ Smaller sizes are padded to the next kernel, so they are not faster:
 | Kernel (`cube_m` / values per head) | Used for | Time at the same number of heads |
 |---|---|---|
 | 64 / 64 | both up to 64 | 1x |
-| 128 / 64 | `cube_m` above 64 | about 3.5x |
-| 128 / 128 | more than 64 values per head | about 8x |
+| 128 / 64 | `cube_m` above 64 | about 2.5x |
+| 128 / 128 | more than 64 values per head | about 3.5x |
 
 ### As an `nn.Module`
 
