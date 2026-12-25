@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - The kernels project every token once instead of once per query tile. A forward and backward pass is about 1.5 to 8 times faster, most on long sequences and with `cube_m` above 64, but uses double the memory.
 - The tensor core products reuse their inputs and tokens are copied 16 bytes at a time, which makes a forward and backward pass up to 25% faster again.
+- The projection gradients split the tokens over more blocks, which makes the backward pass faster for batches of more than 256 tokens in total.
 
 ## [0.4.0] - 2026-12-22
 

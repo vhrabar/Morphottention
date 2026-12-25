@@ -54,5 +54,8 @@ using Config128x128 = KernelConfig<128, 128, 32, 256>;
 static constexpr int PROJ_TILE = 64;
 /** Threads per block of the projection kernel. */
 static constexpr int PROJ_THREADS = 128;
+/** Tokens per block when a projection sums over the tokens. A multiple of PROJ_TILE. */
+static constexpr int PROJ_SPLIT = 256;
+static_assert(PROJ_SPLIT % PROJ_TILE == 0, "the split must hold whole projection tiles");
 
 #endif // MORPHOTTENTION_DECLARATIONS_CUH
