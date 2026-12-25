@@ -1,4 +1,5 @@
 #include "attention.cuh"
+#include "score_dispatch.cuh"
 #include "scores.cuh"
 
 #include <cfloat>
@@ -11,7 +12,8 @@
  * @tparam Score  score policy
  * @tparam Config sizes of the kernel, a KernelConfig
  * @param Z_q      projected queries X @ W_phi [B, N, H * cube_m]
- * @param Z_k      projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K        key codes of the key code kernel [B, N, H * cube_m]
+ * @param K_bias   key biases of the key code kernel [B * H, N]
  * @param V        values X @ W_V [B, N, D]
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
@@ -28,7 +30,8 @@
  */
 template <typename Score, typename Config>
 __global__ __launch_bounds__(Config::BLOCK_SIZE) void
-morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __half* V,
+morpho_attention_forward_kernel(const __half* __restrict__ Z_q, const __half* __restrict__ K,
+                                const float* __restrict__ K_bias, const __half* __restrict__ V,
                                 const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
                                 __half* __restrict__ out, float* lse, int B, int N, int D, int H, float scale,
                                 const float* __restrict__ scales, bool causal, bool mask_diag) {
@@ -58,7 +61,8 @@ morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __ha
     const int ldz = H * CUBE_M;
     const size_t first = static_cast<size_t>(batch) * N; // first token of the sequence
     const __half* Z_q_h = Z_q + first * ldz + head * CUBE_M;
-    const __half* Z_k_h = Z_k + first * ldz + head * CUBE_M;
+    const __half* K_h = K + first * ldz + head * CUBE_M;
+    const float* K_bias_h = K_bias + static_cast<size_t>(bh) * N;
     const __half* V_h = V + first * D + head * HEAD_DIM_V;
     const __half* gate_q_h = gate_q + head * CUBE_M;
     const __half* gate_k_h = gate_k + head * CUBE_M;
@@ -90,7 +94,6 @@ morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __ha
 
     // Codes that hold the full weight need no partner gate in the bias.
     const __half* q_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_k_h;
-    const __half* k_partner = Score::Pair::FULL_WEIGHT ? nullptr : gate_q_h;
 
     // q = gate_q * Proj(Z_q), q_bias = q . gate_k
     arch::impl::gate_phi<BR, CUBE_M, WARPS, typename Score::Proj>(
@@ -111,12 +114,15 @@ morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __ha
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * Proj(Z_k), c_bias = k . gate_q
+        // Load the values, key codes and key biases, with zeros past the last token.
         const size_t kv_z = static_cast<size_t>(kv_block_start) * ldz;
         const size_t kv_v = static_cast<size_t>(kv_block_start) * D;
         arch::impl::smem_load(v_mem, HEAD_DIM_V, V_h + kv_v, D, kv_valid, HEAD_DIM_V, BC, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(Z_k_h + kv_z, ldz, kv_valid, gate_k_h, k_partner,
-                                                                      k_mem, cbias_mem, warp, lane);
+        arch::impl::smem_load(k_mem, CUBE_M, K_h + kv_z, ldz, kv_valid, CUBE_M, BC, tid);
+        for (int c = static_cast<int>(tid); c < BC; c += static_cast<int>(blockDim.x)) {
+            cbias_mem[c] = c < kv_valid ? K_bias_h[kv_block_start + c] : 0.0f;
+        }
+        __syncthreads();
 
         // S_raw = Pair(q, k)
         Score::Pair::template forward<BR, BC, CUBE_M, WARPS>(s_mem, q_mem, k_mem);
@@ -203,6 +209,8 @@ morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __ha
  * @param grad_out gradient of the output [B, N, D]
  * @param Z_q      projected queries X @ W_phi [B, N, H * cube_m]
  * @param Z_k      projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K        key codes of the key code kernel [B, N, H * cube_m]
+ * @param K_bias   key biases of the key code kernel [B * H, N]
  * @param V        values X @ W_V [B, N, D]
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
@@ -224,13 +232,12 @@ morpho_attention_forward_kernel(const __half* Z_q, const __half* Z_k, const __ha
  * @param mask_diag whether a token is kept from attending to itself
  */
 template <typename Score, typename Config>
-__global__ __launch_bounds__(Config::BLOCK_SIZE) void
-morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __half* Z_q, const __half* Z_k,
-                                 const __half* V, const __half* __restrict__ gate_q, const __half* __restrict__ gate_k,
-                                 const __half* __restrict__ out, const float* __restrict__ lse, float* dZ_q,
-                                 float* dZ_k, float* dV, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k,
-                                 float* __restrict__ d_scales, int B, int N, int D, int H, float scale,
-                                 const float* __restrict__ scales, bool causal, bool mask_diag) {
+__global__ __launch_bounds__(Config::BLOCK_SIZE) void morpho_attention_backward_kernel(
+    const __half* __restrict__ grad_out, const __half* Z_q, const __half* Z_k, const __half* __restrict__ K,
+    const float* __restrict__ K_bias, const __half* V, const __half* __restrict__ gate_q,
+    const __half* __restrict__ gate_k, const __half* __restrict__ out, const float* __restrict__ lse, float* dZ_q,
+    float* dZ_k, float* dV, float* __restrict__ d_gate_q, float* __restrict__ d_gate_k, float* __restrict__ d_scales,
+    int B, int N, int D, int H, float scale, const float* __restrict__ scales, bool causal, bool mask_diag) {
 
     constexpr int HEAD_DIM_V = Config::HEAD_DIM_V;
     constexpr int CUBE_M = Config::CUBE_M;
@@ -258,6 +265,8 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
     const size_t first = static_cast<size_t>(batch) * N; // first token of the sequence
     const __half* Z_q_h = Z_q + first * ldz + head * CUBE_M;
     const __half* Z_k_h = Z_k + first * ldz + head * CUBE_M;
+    const __half* K_h = K + first * ldz + head * CUBE_M;
+    const float* K_bias_h = K_bias + static_cast<size_t>(bh) * N;
     const __half* V_h = V + first * D + head * HEAD_DIM_V;
     const __half* gate_q_h = gate_q + head * CUBE_M;
     const __half* gate_k_h = gate_k + head * CUBE_M;
@@ -345,12 +354,15 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
         const int kv_block_start = static_cast<int>(tile) * BC;
         const int kv_valid = min(BC, N - kv_block_start);
 
-        // k = gate_k * Proj(Z_k), c_bias = k . gate_q
+        // Load the values, key codes and key biases, with zeros past the last token.
         const size_t kv_z = static_cast<size_t>(kv_block_start) * ldz;
         const size_t kv_v = static_cast<size_t>(kv_block_start) * D;
         arch::impl::smem_load(v_mem, HEAD_DIM_V, V_h + kv_v, D, kv_valid, HEAD_DIM_V, BC, tid);
-        arch::impl::gate_phi<BC, CUBE_M, WARPS, typename Score::Proj>(Z_k_h + kv_z, ldz, kv_valid, gate_k_h, k_partner,
-                                                                      k_mem, cbias_mem, warp, lane);
+        arch::impl::smem_load(k_mem, CUBE_M, K_h + kv_z, ldz, kv_valid, CUBE_M, BC, tid);
+        for (int c = static_cast<int>(tid); c < BC; c += static_cast<int>(blockDim.x)) {
+            cbias_mem[c] = c < kv_valid ? K_bias_h[kv_block_start + c] : 0.0f;
+        }
+        __syncthreads();
 
         // S_raw = Pair(q, k)
         Score::Pair::template forward<BR, BC, CUBE_M, WARPS>(s_mem, q_mem, k_mem);
@@ -489,57 +501,6 @@ morpho_attention_backward_kernel(const __half* __restrict__ grad_out, const __ha
                                                                       d_gate_k_h, warp, lane);
 }
 
-/**
- * Calls launch with the policy of a score and the config of the given sizes, so that both launchers share one list of
- * kernels.
- *
- * @tparam Launch type of launch
- * @param score      score to use
- * @param cube_m     cube width per head
- * @param head_dim_v value width per head
- * @param launch     callable that takes a score policy and a KernelConfig, both only for their type
- * @throws std::runtime_error on an unknown score or if there is no kernel for the sizes
- */
-template <typename Launch>
-static void dispatch(const morph::ScoreKind score, const int cube_m, const int head_dim_v, const Launch& launch) {
-    const auto with_policy = [&](auto policy) {
-        const auto fits = [&](auto config) {
-            return cube_m == decltype(config)::CUBE_M && head_dim_v == decltype(config)::HEAD_DIM_V;
-        };
-        if (fits(Config64x64{})) {
-            launch(policy, Config64x64{});
-        } else if (fits(Config128x64{})) {
-            launch(policy, Config128x64{});
-        } else if (fits(Config128x128{})) {
-            launch(policy, Config128x128{});
-        } else {
-            STD_TORCH_CHECK(false, "there are kernels for (cube_m, D / H) of (64, 64), (128, 64) and (128, 128), got (",
-                            cube_m, ", ", head_dim_v, ")");
-        }
-    };
-    switch (score) {
-    case morph::ScoreKind::SoftHamming:
-        with_policy(morph::SoftHamming{});
-        return;
-    case morph::ScoreKind::Shared:
-        with_policy(morph::Shared{});
-        return;
-    case morph::ScoreKind::Separate:
-        with_policy(morph::Separate{});
-        return;
-    case morph::ScoreKind::ProductJaccard:
-        with_policy(morph::ProductJaccard{});
-        return;
-    case morph::ScoreKind::WeightedL1:
-        with_policy(morph::WeightedL1{});
-        return;
-    case morph::ScoreKind::MinMaxJaccard:
-        with_policy(morph::MinMaxJaccard{});
-        return;
-    }
-    STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
-}
-
 void check_kernel(const morph::ScoreKind score, const int cube_m, const int head_dim_v) {
     dispatch(score, cube_m, head_dim_v, [](auto, auto) {});
 }
@@ -550,7 +511,8 @@ void check_kernel(const morph::ScoreKind score, const int cube_m, const int head
  * @tparam Score  score policy
  * @tparam Config sizes of the kernel, a KernelConfig
  * @param Z_q      projected queries X @ W_phi [B, N, H * cube_m]
- * @param Z_k      projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K        key codes of the key code kernel [B, N, H * cube_m]
+ * @param K_bias   key biases of the key code kernel [B * H, N]
  * @param V        values X @ W_V [B, N, D]
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
@@ -568,10 +530,10 @@ void check_kernel(const morph::ScoreKind score, const int cube_m, const int head
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
 template <typename Score, typename Config>
-static void launch_forward(const __half* Z_q, const __half* Z_k, const __half* V, const __half* gate_q,
-                           const __half* gate_k, __half* out, float* lse, const int B, const int N, const int D,
-                           const int H, const float scale, const float* scales, const bool causal, const bool mask_diag,
-                           cudaStream_t stream) {
+static void launch_forward(const __half* Z_q, const __half* K, const float* K_bias, const __half* V,
+                           const __half* gate_q, const __half* gate_k, __half* out, float* lse, const int B,
+                           const int N, const int D, const int H, const float scale, const float* scales,
+                           const bool causal, const bool mask_diag, cudaStream_t stream) {
     const auto kernel = morpho_attention_forward_kernel<Score, Config>;
 
     configure_kernel_smem(kernel, FwdSmem<Config>::BYTES, "forward_kernel");
@@ -579,26 +541,26 @@ static void launch_forward(const __half* Z_q, const __half* Z_k, const __half* V
     dim3 grid(B * H, (N + Config::BR - 1) / Config::BR);
     dim3 block(Config::BLOCK_SIZE);
 
-    kernel<<<grid, block, FwdSmem<Config>::BYTES, stream>>>(Z_q, Z_k, V, gate_q, gate_k, out, lse, B, N, D, H, scale,
-                                                            scales, causal, mask_diag);
+    kernel<<<grid, block, FwdSmem<Config>::BYTES, stream>>>(Z_q, K, K_bias, V, gate_q, gate_k, out, lse, B, N, D, H,
+                                                            scale, scales, causal, mask_diag);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
-void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, const __half* V, const __half* gate_q,
-                                       const __half* gate_k, __half* out, float* lse, const int B, const int N,
-                                       const int D, const int H, const int cube_m, const int head_dim_v,
+void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const float* K_bias, const __half* V,
+                                       const __half* gate_q, const __half* gate_k, __half* out, float* lse, const int B,
+                                       const int N, const int D, const int H, const int cube_m, const int head_dim_v,
                                        const float scale, const float* scales, const bool causal, const bool mask_diag,
                                        const morph::ScoreKind score, cudaStream_t stream) {
 
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    STD_TORCH_CHECK(Z_q && Z_k && V && gate_q && gate_k && out && lse, "Null pointer");
+    STD_TORCH_CHECK(Z_q && K && K_bias && V && gate_q && gate_k && out && lse, "Null pointer");
 
     dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
-        launch_forward<decltype(policy), decltype(config)>(Z_q, Z_k, V, gate_q, gate_k, out, lse, B, N, D, H, scale,
-                                                           scales, causal, mask_diag, stream);
+        launch_forward<decltype(policy), decltype(config)>(Z_q, K, K_bias, V, gate_q, gate_k, out, lse, B, N, D, H,
+                                                           scale, scales, causal, mask_diag, stream);
     });
 }
 
@@ -610,6 +572,8 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, con
  * @param grad_out gradient of the output [B, N, D]
  * @param Z_q      projected queries X @ W_phi [B, N, H * cube_m]
  * @param Z_k      projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K        key codes of the key code kernel [B, N, H * cube_m]
+ * @param K_bias   key biases of the key code kernel [B * H, N]
  * @param V        values X @ W_V [B, N, D]
  * @param gate_q   query gate [H, cube_m]
  * @param gate_k   key gate [H, cube_m]
@@ -633,11 +597,12 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, con
  * @throws std::runtime_error if a CUDA call fails or the device has too little shared memory
  */
 template <typename Score, typename Config>
-static void launch_backward(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* V,
-                            const __half* gate_q, const __half* gate_k, const __half* out, const float* lse,
-                            float* dZ_q, float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k, float* d_scales,
-                            const int B, const int N, const int D, const int H, const float scale, const float* scales,
-                            const bool causal, const bool mask_diag, cudaStream_t stream) {
+static void launch_backward(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* K,
+                            const float* K_bias, const __half* V, const __half* gate_q, const __half* gate_k,
+                            const __half* out, const float* lse, float* dZ_q, float* dZ_k, float* dV, float* d_gate_q,
+                            float* d_gate_k, float* d_scales, const int B, const int N, const int D, const int H,
+                            const float scale, const float* scales, const bool causal, const bool mask_diag,
+                            cudaStream_t stream) {
     const auto kernel = morpho_attention_backward_kernel<Score, Config>;
 
     configure_kernel_smem(kernel, BwdSmem<Config>::BYTES, "backward_kernel");
@@ -645,31 +610,31 @@ static void launch_backward(const __half* grad_out, const __half* Z_q, const __h
     dim3 grid(B * H, (N + Config::BR - 1) / Config::BR);
     dim3 block(Config::BLOCK_SIZE);
 
-    kernel<<<grid, block, BwdSmem<Config>::BYTES, stream>>>(grad_out, Z_q, Z_k, V, gate_q, gate_k, out, lse, dZ_q, dZ_k,
-                                                            dV, d_gate_q, d_gate_k, d_scales, B, N, D, H, scale, scales,
-                                                            causal, mask_diag);
+    kernel<<<grid, block, BwdSmem<Config>::BYTES, stream>>>(grad_out, Z_q, Z_k, K, K_bias, V, gate_q, gate_k, out, lse,
+                                                            dZ_q, dZ_k, dV, d_gate_q, d_gate_k, d_scales, B, N, D, H,
+                                                            scale, scales, causal, mask_diag);
 
     STD_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
-void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* V,
-                                        const __half* gate_q, const __half* gate_k, const __half* out, const float* lse,
-                                        float* dZ_q, float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k,
-                                        float* d_scales, const int B, const int N, const int D, const int H,
-                                        const int cube_m, const int head_dim_v, const float scale, const float* scales,
-                                        const bool causal, const bool mask_diag, const morph::ScoreKind score,
-                                        cudaStream_t stream) {
+void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* K,
+                                        const float* K_bias, const __half* V, const __half* gate_q,
+                                        const __half* gate_k, const __half* out, const float* lse, float* dZ_q,
+                                        float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k, float* d_scales,
+                                        const int B, const int N, const int D, const int H, const int cube_m,
+                                        const int head_dim_v, const float scale, const float* scales, const bool causal,
+                                        const bool mask_diag, const morph::ScoreKind score, cudaStream_t stream) {
 
     STD_TORCH_CHECK(B > 0 && N > 0 && D > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(D % H == 0, "D must be divisible by H");
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
-    STD_TORCH_CHECK(grad_out && Z_q && Z_k && V && gate_q && gate_k && out && lse, "Null input pointer");
+    STD_TORCH_CHECK(grad_out && Z_q && Z_k && K && K_bias && V && gate_q && gate_k && out && lse, "Null input pointer");
     STD_TORCH_CHECK(dZ_q && dZ_k && dV && d_gate_q && d_gate_k, "Null grad pointer");
     STD_TORCH_CHECK((scales == nullptr) == (d_scales == nullptr), "scales and d_scales go together");
 
     dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
-        launch_backward<decltype(policy), decltype(config)>(grad_out, Z_q, Z_k, V, gate_q, gate_k, out, lse, dZ_q, dZ_k,
-                                                            dV, d_gate_q, d_gate_k, d_scales, B, N, D, H, scale, scales,
-                                                            causal, mask_diag, stream);
+        launch_backward<decltype(policy), decltype(config)>(grad_out, Z_q, Z_k, K, K_bias, V, gate_q, gate_k, out, lse,
+                                                            dZ_q, dZ_k, dV, d_gate_q, d_gate_k, d_scales, B, N, D, H,
+                                                            scale, scales, causal, mask_diag, stream);
     });
 }

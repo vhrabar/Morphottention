@@ -1,5 +1,6 @@
 #include "attention.cuh"
 
+#include "key_codes.cuh"
 #include "projection.cuh"
 
 #include <cuda/dispatch.h>
@@ -18,7 +19,7 @@ using torch::headeronly::ScalarType;
  * Checks that the tensor t is on the CUDA device with the given index, fp16 and contiguous, as the kernels expect.
  * Throws std::runtime_error otherwise, with name as the argument name in the message.
  */
-auto check = [](const Tensor& t, const char* name, const int device) {
+static auto check = [](const Tensor& t, const char* name, const int device) {
     STD_TORCH_CHECK(t.is_cuda(), name, " must be a CUDA tensor");
     STD_TORCH_CHECK(t.get_device_index() == device, name, " is on cuda:", t.get_device_index(),
                     " but X is on cuda:", device);
@@ -126,6 +127,40 @@ static void project_backward(const Tensor& X, const Tensor& W, const Tensor& dY,
         static_cast<int>(X.size(0) * X.size(1)), static_cast<int>(X.size(2)), static_cast<int>(W.size(1)), stream);
 }
 
+namespace {
+/** Gated codes and biases of all keys. */
+struct KeyCodes {
+    Tensor codes; /**< codes [B, N, H * cube_m], fp16 */
+    Tensor bias;  /**< biases [B * H, N], fp32 */
+};
+} // namespace
+
+/**
+ * Computes the codes and biases of all keys once.
+ *
+ * @param Z_k        projected keys [B, N, H * cube_m]
+ * @param gate_q     query gate [H, cube_m]
+ * @param gate_k     key gate [H, cube_m]
+ * @param head_dim_v value width per head
+ * @param score      score to use
+ * @param stream     stream to launch on
+ * @return the codes and biases
+ */
+static KeyCodes key_codes(const Tensor& Z_k, const Tensor& gate_q, const Tensor& gate_k, const int64_t head_dim_v,
+                          const morph::ScoreKind score, cudaStream_t stream) {
+    const int64_t B = Z_k.size(0);
+    const int64_t N = Z_k.size(1);
+    const int64_t H = gate_k.size(0);
+    KeyCodes keys{.codes = torch::stable::empty_like(Z_k),
+                  .bias = torch::stable::new_empty(Z_k, {B * H, N}, ScalarType::Float)};
+    key_codes_launcher(
+        static_cast<const __half*>(Z_k.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
+        static_cast<const __half*>(gate_k.const_data_ptr()), static_cast<__half*>(keys.codes.mutable_data_ptr()),
+        keys.bias.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(H),
+        static_cast<int>(gate_k.size(1)), static_cast<int>(head_dim_v), score, stream);
+    return keys;
+}
+
 std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const Tensor& gate_q, const Tensor& gate_k,
                                    const Tensor& W_V, const int64_t H, const int64_t cube_m, const double scale,
                                    const bool causal, const int64_t score, const std::optional<Tensor>& W_k,
@@ -169,13 +204,15 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
     const Tensor Z_q = project(X_a, aligned(W_phi), stream);
     const Tensor Z_k = W_k.has_value() ? project(X_a, aligned(*W_k), stream) : Z_q;
     const Tensor V = project(X_a, aligned(W_V), stream);
+    const KeyCodes keys = key_codes(Z_k, gate_q, gate_k, head_dim_v, static_cast<morph::ScoreKind>(score), stream);
 
     attention_forward_kernel_launcher(
-        static_cast<const __half*>(Z_q.const_data_ptr()), static_cast<const __half*>(Z_k.const_data_ptr()),
-        static_cast<const __half*>(V.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
-        static_cast<const __half*>(gate_k.const_data_ptr()), static_cast<__half*>(out.mutable_data_ptr()),
-        lse.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(D),
-        static_cast<int>(H), static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<float>(scale),
+        static_cast<const __half*>(Z_q.const_data_ptr()), static_cast<const __half*>(keys.codes.const_data_ptr()),
+        keys.bias.const_data_ptr<float>(), static_cast<const __half*>(V.const_data_ptr()),
+        static_cast<const __half*>(gate_q.const_data_ptr()), static_cast<const __half*>(gate_k.const_data_ptr()),
+        static_cast<__half*>(out.mutable_data_ptr()), lse.mutable_data_ptr<float>(), static_cast<int>(B),
+        static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
+        static_cast<int>(head_dim_v), static_cast<float>(scale),
         scales.has_value() ? scales->const_data_ptr<float>() : nullptr, causal, mask_diag,
         static_cast<morph::ScoreKind>(score), stream);
 
@@ -242,6 +279,7 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
     const Tensor Z_q = project(X_a, aligned(W_phi), stream);
     const Tensor Z_k = W_k.has_value() ? project(X_a, aligned(*W_k), stream) : Z_q;
     const Tensor V = project(X_a, aligned(W_V), stream);
+    const KeyCodes keys = key_codes(Z_k, gate_q, gate_k, head_dim_v, static_cast<morph::ScoreKind>(score), stream);
 
     auto dZ_q = torch::stable::new_zeros(Z_q, Z_q.sizes(), ScalarType::Float);
     auto dZ_k = W_k.has_value() ? torch::stable::new_zeros(Z_k, Z_k.sizes(), ScalarType::Float) : dZ_q;
@@ -249,7 +287,8 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
 
     attention_backward_kernel_launcher(
         static_cast<const __half*>(grad_out.const_data_ptr()), static_cast<const __half*>(Z_q.const_data_ptr()),
-        static_cast<const __half*>(Z_k.const_data_ptr()), static_cast<const __half*>(V.const_data_ptr()),
+        static_cast<const __half*>(Z_k.const_data_ptr()), static_cast<const __half*>(keys.codes.const_data_ptr()),
+        keys.bias.const_data_ptr<float>(), static_cast<const __half*>(V.const_data_ptr()),
         static_cast<const __half*>(gate_q.const_data_ptr()), static_cast<const __half*>(gate_k.const_data_ptr()),
         static_cast<const __half*>(out.const_data_ptr()), lse.const_data_ptr<float>(), dZ_q.mutable_data_ptr<float>(),
         dZ_k.mutable_data_ptr<float>(), dV.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(),

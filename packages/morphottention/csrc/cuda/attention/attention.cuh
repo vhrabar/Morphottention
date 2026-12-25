@@ -42,7 +42,8 @@ void check_kernel(const morph::ScoreKind score, const int cube_m, const int head
  * Checks the arguments and launches the forward kernel.
  *
  * @param Z_q        projected queries X @ W_phi [B, N, H * cube_m]
- * @param Z_k        projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K          key codes of key_codes_launcher, aligned to 16 bytes [B, N, H * cube_m]
+ * @param K_bias     key biases of key_codes_launcher [B * H, N]
  * @param V          values X @ W_V [B, N, D]
  * @param gate_q     query gate [H, cube_m]
  * @param gate_k     key gate [H, cube_m]
@@ -62,9 +63,9 @@ void check_kernel(const morph::ScoreKind score, const int cube_m, const int head
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
  */
-void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, const __half* V, const __half* gate_q,
-                                       const __half* gate_k, __half* out, float* lse, const int B, const int N,
-                                       const int D, const int H, const int cube_m, const int head_dim_v,
+void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const float* K_bias, const __half* V,
+                                       const __half* gate_q, const __half* gate_k, __half* out, float* lse, const int B,
+                                       const int N, const int D, const int H, const int cube_m, const int head_dim_v,
                                        const float scale, const float* scales, const bool causal, const bool mask_diag,
                                        const morph::ScoreKind score, cudaStream_t stream);
 
@@ -74,6 +75,8 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, con
  * @param grad_out   gradient of the output [B, N, D]
  * @param Z_q        projected queries X @ W_phi [B, N, H * cube_m]
  * @param Z_k        projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
+ * @param K          key codes of key_codes_launcher, aligned to 16 bytes [B, N, H * cube_m]
+ * @param K_bias     key biases of key_codes_launcher [B * H, N]
  * @param V          values X @ W_V [B, N, D]
  * @param gate_q     query gate [H, cube_m]
  * @param gate_k     key gate [H, cube_m]
@@ -99,12 +102,12 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* Z_k, con
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
  */
-void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* V,
-                                        const __half* gate_q, const __half* gate_k, const __half* out, const float* lse,
-                                        float* dZ_q, float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k,
-                                        float* d_scales, const int B, const int N, const int D, const int H,
-                                        const int cube_m, const int head_dim_v, const float scale, const float* scales,
-                                        const bool causal, const bool mask_diag, const morph::ScoreKind score,
-                                        cudaStream_t stream);
+void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* K,
+                                        const float* K_bias, const __half* V, const __half* gate_q,
+                                        const __half* gate_k, const __half* out, const float* lse, float* dZ_q,
+                                        float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k, float* d_scales,
+                                        const int B, const int N, const int D, const int H, const int cube_m,
+                                        const int head_dim_v, const float scale, const float* scales, const bool causal,
+                                        const bool mask_diag, const morph::ScoreKind score, cudaStream_t stream);
 
 #endif // MORPHOTTENTION_ATTENTION_CUH

@@ -1,0 +1,31 @@
+#ifndef MORPHOTTENTION_KEY_CODES_CUH
+#define MORPHOTTENTION_KEY_CODES_CUH
+
+#include "score_kind.h"
+
+#include <cuda_runtime.h>
+
+#include <cuda_fp16.h>
+
+/**
+ * Checks the arguments and computes the gated codes and biases of all keys, which the attention kernels load.
+ *
+ * @param Z_k        projected keys X @ W_k [B, N, H * cube_m]
+ * @param gate_q     query gate [H, cube_m]
+ * @param gate_k     key gate [H, cube_m]
+ * @param K          output key codes [B, N, H * cube_m]
+ * @param K_bias     output key biases [B * H, N]
+ * @param B          batch size
+ * @param N          sequence length
+ * @param H          number of heads
+ * @param cube_m     cube width per head, 64 or 128
+ * @param head_dim_v value width per head, 64, or 128 if cube_m is 128
+ * @param score      score to use
+ * @param stream     stream to launch on
+ * @throws std::runtime_error on invalid arguments, on an unknown score or if a CUDA call fails
+ */
+void key_codes_launcher(const __half* Z_k, const __half* gate_q, const __half* gate_k, __half* K, float* K_bias,
+                        const int B, const int N, const int H, const int cube_m, const int head_dim_v,
+                        const morph::ScoreKind score, cudaStream_t stream);
+
+#endif // MORPHOTTENTION_KEY_CODES_CUH

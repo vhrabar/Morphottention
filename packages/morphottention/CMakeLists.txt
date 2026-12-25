@@ -64,6 +64,7 @@ add_library(_C MODULE
 
         csrc/cuda/attention/attention.cpp
         csrc/cuda/attention/attention.cu
+        csrc/cuda/attention/key_codes.cu
         csrc/cuda/attention/projection.cu
 )
 set_target_properties(_C PROPERTIES PREFIX "")
