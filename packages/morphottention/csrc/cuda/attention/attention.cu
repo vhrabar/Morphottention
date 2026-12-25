@@ -540,6 +540,10 @@ static void dispatch(const morph::ScoreKind score, const int cube_m, const int h
     STD_TORCH_CHECK(false, "Unknown score ", static_cast<int64_t>(score));
 }
 
+void check_kernel(const morph::ScoreKind score, const int cube_m, const int head_dim_v) {
+    dispatch(score, cube_m, head_dim_v, [](auto, auto) {});
+}
+
 /**
  * Launches the forward kernel for one score.
  *

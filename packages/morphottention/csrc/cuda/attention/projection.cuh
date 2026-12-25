@@ -6,7 +6,7 @@
 #include <cuda_fp16.h>
 
 /**
- * Projects every token once, Y = X @ W.
+ * Projects every token once, Y = X @ W. D and width must be multiples of 8, and X and W aligned to 16 bytes.
  *
  * @param X      tokens [tokens, D]
  * @param W      projection [D, width]
@@ -21,7 +21,8 @@ void projection_forward_launcher(const __half* X, const __half* W, __half* Y, co
                                  const int width, cudaStream_t stream);
 
 /**
- * Backward of projection_forward_launcher, dW += X.T @ dY and dX += dY @ W.T.
+ * Backward of projection_forward_launcher, dW += X.T @ dY and dX += dY @ W.T. D and width must be multiples of 8, and
+ * X, W and dY aligned to 16 bytes.
  *
  * @param X      tokens [tokens, D]
  * @param W      projection [D, width]

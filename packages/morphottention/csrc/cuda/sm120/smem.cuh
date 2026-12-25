@@ -10,7 +10,8 @@ namespace sm120 {
 
 /**
  * Copies the first cols columns of a tile from global to shared memory and zeroes the padding rows.
- * The caller has to synchronize before reading the tile.
+ * Copies 8 values at once, so both tiles must be aligned to 16 bytes, and cols and the leading dimensions must be
+ * multiples of 8. The caller has to synchronize before reading the tile.
  *
  * @param smem        destination in shared memory [padded_rows, ld_s]
  * @param ld_s        leading dimension of smem
@@ -24,10 +25,12 @@ namespace sm120 {
 __device__ __forceinline__ void smem_load(__half* __restrict__ smem, const int ld_s, const __half* __restrict__ gmem,
                                           const int ld_g, const int rows, const int cols, const int padded_rows,
                                           const unsigned int tid) {
-    for (int i = static_cast<int>(tid); i < padded_rows * cols; i += static_cast<int>(blockDim.x)) {
-        const int r = i / cols;
-        const int c = i % cols;
-        smem[r * ld_s + c] = (r < rows) ? gmem[r * ld_g + c] : __float2half(0.0f);
+    const int chunks = cols / 8;
+    for (int i = static_cast<int>(tid); i < padded_rows * chunks; i += static_cast<int>(blockDim.x)) {
+        const int r = i / chunks;
+        const int c = i % chunks * 8;
+        *reinterpret_cast<uint4*>(smem + r * ld_s + c) =
+            (r < rows) ? *reinterpret_cast<const uint4*>(gmem + static_cast<size_t>(r) * ld_g + c) : uint4{0, 0, 0, 0};
     }
 }
 

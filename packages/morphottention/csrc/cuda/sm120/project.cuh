@@ -15,40 +15,51 @@
 namespace sm120 {
 
 /**
- * Converts a value to fp16.
+ * Loads 8 consecutive fp16 values at once.
  *
- * @param x value
- * @return x as fp16
+ * @param p values, aligned to 16 bytes [8]
+ * @return the values, packed
  */
-__device__ __forceinline__ __half as_half(const __half x) {
-    return x;
+__device__ __forceinline__ uint4 load_half8(const __half* p) {
+    return *reinterpret_cast<const uint4*>(p);
 }
-/** @copydoc as_half(__half) */
-__device__ __forceinline__ __half as_half(const float x) {
-    return __float2half(x);
+/**
+ * Loads 8 consecutive fp32 values at once and rounds them to fp16.
+ *
+ * @param p values, aligned to 16 bytes [8]
+ * @return the values as fp16, packed
+ */
+__device__ __forceinline__ uint4 load_half8(const float* p) {
+    const float4 a = reinterpret_cast<const float4*>(p)[0];
+    const float4 b = reinterpret_cast<const float4*>(p)[1];
+    const __half2 h[4] = {__floats2half2_rn(a.x, a.y), __floats2half2_rn(a.z, a.w), __floats2half2_rn(b.x, b.y),
+                          __floats2half2_rn(b.z, b.w)};
+    return {reinterpret_cast<const unsigned int&>(h[0]), reinterpret_cast<const unsigned int&>(h[1]),
+            reinterpret_cast<const unsigned int&>(h[2]), reinterpret_cast<const unsigned int&>(h[3])};
 }
 
 /**
  * Copies one tile of a matrix to shared memory as fp16, with zeros past the last row and column.
  * The caller has to synchronize before reading the tile.
  *
- * @tparam TILE rows and columns of the tile
+ * @tparam TILE rows and columns of the tile, a multiple of 8
  * @tparam T    element type of the matrix, __half or float
- * @param smem destination in shared memory [TILE, TILE]
- * @param gmem matrix in global memory [rows, cols]
+ * @param smem destination in shared memory, aligned to 16 bytes [TILE, TILE]
+ * @param gmem matrix in global memory, aligned to 16 bytes [rows, cols]
  * @param rows rows of the matrix
- * @param cols columns of the matrix, also its leading dimension
+ * @param cols columns of the matrix, also its leading dimension, a multiple of 8
  * @param row0 first row of the tile
- * @param col0 first column of the tile
+ * @param col0 first column of the tile, a multiple of 8
  * @param tid  thread index in the block
  */
 template <int TILE, typename T>
 __device__ __forceinline__ void load_tile(__half* __restrict__ smem, const T* __restrict__ gmem, const int rows,
                                           const int cols, const int row0, const int col0, const unsigned tid) {
-    for (unsigned int i = tid; i < TILE * TILE; i += blockDim.x) {
-        const int r = row0 + static_cast<int>(i / TILE);
-        const int c = col0 + static_cast<int>(i % TILE);
-        smem[i] = (r < rows && c < cols) ? as_half(gmem[static_cast<size_t>(r) * cols + c]) : __float2half(0.0f);
+    for (unsigned int i = tid; i < TILE * TILE / 8; i += blockDim.x) {
+        const int r = row0 + static_cast<int>(i / (TILE / 8));
+        const int c = col0 + static_cast<int>(i % (TILE / 8)) * 8;
+        reinterpret_cast<uint4*>(smem)[i] =
+            (r < rows && c < cols) ? load_half8(gmem + static_cast<size_t>(r) * cols + c) : uint4{0, 0, 0, 0};
     }
 }
 

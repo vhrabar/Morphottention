@@ -53,6 +53,6 @@ using Config128x128 = KernelConfig<128, 128, 32, 256>;
 /** Rows and columns of a projection tile. */
 static constexpr int PROJ_TILE = 64;
 /** Threads per block of the projection kernel. */
-static constexpr int PROJ_THREADS = 512;
+static constexpr int PROJ_THREADS = 128;
 
 #endif // MORPHOTTENTION_DECLARATIONS_CUH

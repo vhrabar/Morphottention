@@ -29,6 +29,16 @@ namespace impl = sm120;
 #endif // __CUDACC__
 
 /**
+ * Checks that there is a kernel for a score and its sizes.
+ *
+ * @param score      score to use
+ * @param cube_m     cube width per head
+ * @param head_dim_v value width per head
+ * @throws std::runtime_error on an unknown score or if there is no kernel for the sizes
+ */
+void check_kernel(const morph::ScoreKind score, const int cube_m, const int head_dim_v);
+
+/**
  * Checks the arguments and launches the forward kernel.
  *
  * @param Z_q        projected queries X @ W_phi [B, N, H * cube_m]

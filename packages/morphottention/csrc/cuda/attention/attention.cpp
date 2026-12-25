@@ -10,6 +10,8 @@
 #include <torch/headeronly/core/ScalarType.h>
 #include <torch/headeronly/util/Exception.h>
 
+#include <cstdint>
+
 using torch::headeronly::ScalarType;
 
 /**
@@ -77,6 +79,16 @@ static void check_scales(const std::optional<Tensor>& scales, const int64_t scor
         STD_TORCH_CHECK(scales->is_contiguous(), "scales must be contiguous");
         STD_TORCH_CHECK(scales->dim() == 1 && scales->size(0) == H, "scales must be [H]");
     }
+}
+
+/**
+ * Tensor that starts at a multiple of 16 bytes, which the kernels need to load 8 values at once.
+ *
+ * @param t contiguous tensor
+ * @return t itself, or a copy if t is a view that starts in between
+ */
+static Tensor aligned(const Tensor& t) {
+    return reinterpret_cast<std::uintptr_t>(t.const_data_ptr()) % 16 == 0 ? t : torch::stable::clone(t);
 }
 
 /**
@@ -148,12 +160,15 @@ std::vector<Tensor> morpho_forward(const Tensor& X, const Tensor& W_phi, const T
     // The launcher uses the current device, which need not be the one that holds the tensors.
     const torch::stable::accelerator::DeviceGuard device_guard(device);
 
+    // The projections rely on the sizes too, so this comes first.
+    check_kernel(static_cast<morph::ScoreKind>(score), static_cast<int>(cube_m), static_cast<int>(head_dim_v));
     cudaStream_t stream = current_stream(device);
 
     // Projected once per token
-    const Tensor Z_q = project(X, W_phi, stream);
-    const Tensor Z_k = W_k.has_value() ? project(X, *W_k, stream) : Z_q;
-    const Tensor V = project(X, W_V, stream);
+    const Tensor X_a = aligned(X);
+    const Tensor Z_q = project(X_a, aligned(W_phi), stream);
+    const Tensor Z_k = W_k.has_value() ? project(X_a, aligned(*W_k), stream) : Z_q;
+    const Tensor V = project(X_a, aligned(W_V), stream);
 
     attention_forward_kernel_launcher(
         static_cast<const __half*>(Z_q.const_data_ptr()), static_cast<const __half*>(Z_k.const_data_ptr()),
@@ -219,12 +234,14 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
     // The launcher uses the current device, which need not be the one that holds the tensors.
     const torch::stable::accelerator::DeviceGuard device_guard(device);
 
+    check_kernel(static_cast<morph::ScoreKind>(score), static_cast<int>(cube_m), static_cast<int>(head_dim_v));
     cudaStream_t stream = current_stream(device);
 
     // Projected once per token
-    const Tensor Z_q = project(X, W_phi, stream);
-    const Tensor Z_k = W_k.has_value() ? project(X, *W_k, stream) : Z_q;
-    const Tensor V = project(X, W_V, stream);
+    const Tensor X_a = aligned(X);
+    const Tensor Z_q = project(X_a, aligned(W_phi), stream);
+    const Tensor Z_k = W_k.has_value() ? project(X_a, aligned(*W_k), stream) : Z_q;
+    const Tensor V = project(X_a, aligned(W_V), stream);
 
     auto dZ_q = torch::stable::new_zeros(Z_q, Z_q.sizes(), ScalarType::Float);
     auto dZ_k = W_k.has_value() ? torch::stable::new_zeros(Z_k, Z_k.sizes(), ScalarType::Float) : dZ_q;
@@ -243,12 +260,12 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
         static_cast<morph::ScoreKind>(score), stream);
 
     std::optional<Tensor> dW_k;
-    project_backward(X, W_phi, dZ_q, dX, dW_phi, stream);
+    project_backward(X_a, aligned(W_phi), dZ_q, dX, dW_phi, stream);
     if (W_k.has_value()) {
         dW_k = torch::stable::new_zeros(*W_k, W_k->sizes(), ScalarType::Float);
-        project_backward(X, *W_k, dZ_k, dX, *dW_k, stream);
+        project_backward(X_a, aligned(*W_k), dZ_k, dX, *dW_k, stream);
     }
-    project_backward(X, W_V, dV, dX, dW_V, stream);
+    project_backward(X_a, aligned(W_V), dV, dX, dW_V, stream);
 
     std::vector<Tensor> grads = {torch::stable::to(dX, ScalarType::Half), torch::stable::to(dW_phi, ScalarType::Half),
                                  torch::stable::to(d_gate_q, ScalarType::Half),
