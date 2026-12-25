@@ -23,15 +23,24 @@ static void dispatch(const morph::ScoreKind score, const int cube_m, const int h
         const auto fits = [&](auto config) {
             return cube_m == decltype(config)::CUBE_M && head_dim_v == decltype(config)::HEAD_DIM_V;
         };
-        if (fits(Config64x64{})) {
+        if (fits(Config16x16{})) {
+            launch(policy, Config16x16{});
+        } else if (fits(Config32x32{})) {
+            launch(policy, Config32x32{});
+        } else if (fits(Config64x48{})) {
+            launch(policy, Config64x48{});
+        } else if (fits(Config64x64{})) {
             launch(policy, Config64x64{});
         } else if (fits(Config128x64{})) {
             launch(policy, Config128x64{});
         } else if (fits(Config128x128{})) {
             launch(policy, Config128x128{});
         } else {
-            STD_TORCH_CHECK(false, "there are kernels for (cube_m, D / H) of (64, 64), (128, 64) and (128, 128), got (",
-                            cube_m, ", ", head_dim_v, ")");
+            STD_TORCH_CHECK(
+                false,
+                "there are kernels for (cube_m, D / H) of (16, 16), (32, 32), (64, 48), (64, 64), (128, 64) "
+                "and (128, 128), got (",
+                cube_m, ", ", head_dim_v, ")");
         }
     };
     switch (score) {

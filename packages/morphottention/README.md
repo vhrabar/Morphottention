@@ -142,7 +142,7 @@ out = MorphoAttentionFunction.apply(
     gate_k,  # key gate (H, cube_m)
     W_V,     # value projection (D, D)
     H,       # num_heads
-    cube_m,  # cube_m, 64 or 128
+    cube_m,  # cube_m, 16, 32, 64 or 128
     1.0,     # scale
     False,   # causal
     0,       # score: 0 soft_hamming, 1 shared, 2 separate, 3 product_jaccard, 4 weighted_l1, 5 minmax_jaccard

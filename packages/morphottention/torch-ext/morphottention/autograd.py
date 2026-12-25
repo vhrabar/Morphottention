@@ -31,7 +31,7 @@ L1 = {"weighted_l1", "minmax_jaccard"}
 
 
 # Sizes per head (cube_m, values) that the kernels are compiled for, see KernelConfig, fastest first
-KERNEL_SIZES = ((64, 64), (128, 64), (128, 128))
+KERNEL_SIZES = ((16, 16), (32, 32), (64, 48), (64, 64), (128, 64), (128, 128))
 
 
 def _kernel_size(dim: int, num_heads: int, cube_m: int) -> tuple[int, int]:

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Kernels for a cube and values per head of 16/16, 32/32 and 64/48, which were padded to 64/64 before. Training steps are about 5 to 8 times faster for heads of 16, 2 to 3 times for heads of 32 and 1.2 to 1.7 times for heads of 48.
+
 ### Changed
 
 - The kernels project every token once instead of once per query tile. A forward and backward pass is about 1.5 to 8 times faster, most on long sequences and with `cube_m` above 64, but uses double the memory.

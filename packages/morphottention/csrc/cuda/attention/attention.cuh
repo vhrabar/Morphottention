@@ -53,8 +53,8 @@ void check_kernel(const morph::ScoreKind score, const int cube_m, const int head
  * @param N          sequence length
  * @param D          model dimension
  * @param H          number of heads
- * @param cube_m     cube width per head, 64 or 128
- * @param head_dim_v value width per head, 64, or 128 if cube_m is 128
+ * @param cube_m     cube width per head, a size that check_kernel accepts
+ * @param head_dim_v value width per head, a size that check_kernel accepts
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens
@@ -92,8 +92,8 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const
  * @param N          sequence length
  * @param D          model dimension
  * @param H          number of heads
- * @param cube_m     cube width per head, 64 or 128
- * @param head_dim_v value width per head, 64, or 128 if cube_m is 128
+ * @param cube_m     cube width per head, a size that check_kernel accepts
+ * @param head_dim_v value width per head, a size that check_kernel accepts
  * @param scale      softmax scale
  * @param scales     scale of each head, multiplied by scale [H], or nullptr for scale alone
  * @param causal     whether a token only attends to itself and earlier tokens

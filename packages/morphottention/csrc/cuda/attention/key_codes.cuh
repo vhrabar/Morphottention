@@ -18,8 +18,8 @@
  * @param B          batch size
  * @param N          sequence length
  * @param H          number of heads
- * @param cube_m     cube width per head, 64 or 128
- * @param head_dim_v value width per head, 64, or 128 if cube_m is 128
+ * @param cube_m     cube width per head, a size that check_kernel accepts
+ * @param head_dim_v value width per head, a size that check_kernel accepts
  * @param score      score to use
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if a CUDA call fails

@@ -91,6 +91,12 @@ using FwdSmem = ForwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Conf
 template <typename Config>
 using BwdSmem = BackwardSmem<Config::HEAD_DIM_V, Config::CUBE_M, Config::BR, Config::BC>;
 
+static_assert(FwdSmem<Config16x16>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
+static_assert(BwdSmem<Config16x16>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
+static_assert(FwdSmem<Config32x32>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
+static_assert(BwdSmem<Config32x32>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
+static_assert(FwdSmem<Config64x48>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
+static_assert(BwdSmem<Config64x48>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
 static_assert(FwdSmem<Config64x64>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
 static_assert(BwdSmem<Config64x64>::BYTES <= SMEM_BUDGET, "backward tiles exceed the shared memory budget");
 static_assert(FwdSmem<Config128x64>::BYTES <= SMEM_BUDGET, "forward tiles exceed the shared memory budget");
