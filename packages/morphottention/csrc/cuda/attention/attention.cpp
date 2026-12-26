@@ -283,20 +283,30 @@ std::vector<Tensor> morpho_backward(const Tensor& grad_out, const Tensor& X, con
 
     auto dZ_q = torch::stable::new_zeros(Z_q, Z_q.sizes(), ScalarType::Float);
     auto dZ_k = W_k.has_value() ? torch::stable::new_zeros(Z_k, Z_k.sizes(), ScalarType::Float) : dZ_q;
+    auto dK = torch::stable::new_zeros(keys.codes, keys.codes.sizes(), ScalarType::Float);
+    auto dK_bias = torch::stable::new_zeros(keys.bias, keys.bias.sizes(), ScalarType::Float);
     auto dV = torch::stable::new_zeros(V, V.sizes(), ScalarType::Float);
 
     attention_backward_kernel_launcher(
         static_cast<const __half*>(grad_out.const_data_ptr()), static_cast<const __half*>(Z_q.const_data_ptr()),
-        static_cast<const __half*>(Z_k.const_data_ptr()), static_cast<const __half*>(keys.codes.const_data_ptr()),
-        keys.bias.const_data_ptr<float>(), static_cast<const __half*>(V.const_data_ptr()),
-        static_cast<const __half*>(gate_q.const_data_ptr()), static_cast<const __half*>(gate_k.const_data_ptr()),
-        static_cast<const __half*>(out.const_data_ptr()), lse.const_data_ptr<float>(), dZ_q.mutable_data_ptr<float>(),
-        dZ_k.mutable_data_ptr<float>(), dV.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(),
+        static_cast<const __half*>(keys.codes.const_data_ptr()), keys.bias.const_data_ptr<float>(),
+        static_cast<const __half*>(V.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
+        static_cast<const __half*>(gate_k.const_data_ptr()), static_cast<const __half*>(out.const_data_ptr()),
+        lse.const_data_ptr<float>(), dZ_q.mutable_data_ptr<float>(), dK.mutable_data_ptr<float>(),
+        dK_bias.mutable_data_ptr<float>(), dV.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(),
         d_gate_k.mutable_data_ptr<float>(), d_scales.has_value() ? d_scales->mutable_data_ptr<float>() : nullptr,
         static_cast<int>(B), static_cast<int>(N), static_cast<int>(D), static_cast<int>(H), static_cast<int>(cube_m),
         static_cast<int>(head_dim_v), static_cast<float>(scale),
         scales.has_value() ? scales->const_data_ptr<float>() : nullptr, causal, mask_diag,
         static_cast<morph::ScoreKind>(score), stream);
+
+    // The key gradient is finished once, after all query tiles have been added up.
+    key_codes_backward_launcher(
+        static_cast<const __half*>(Z_k.const_data_ptr()), static_cast<const __half*>(gate_q.const_data_ptr()),
+        static_cast<const __half*>(gate_k.const_data_ptr()), dK.const_data_ptr<float>(),
+        dK_bias.const_data_ptr<float>(), dZ_k.mutable_data_ptr<float>(), d_gate_q.mutable_data_ptr<float>(),
+        d_gate_k.mutable_data_ptr<float>(), static_cast<int>(B), static_cast<int>(N), static_cast<int>(H),
+        static_cast<int>(cube_m), static_cast<int>(head_dim_v), static_cast<morph::ScoreKind>(score), stream);
 
     std::optional<Tensor> dW_k;
     project_backward(X_a, aligned(W_phi), dZ_q, dX, dW_phi, stream);

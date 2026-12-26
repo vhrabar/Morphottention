@@ -299,6 +299,21 @@ struct MinMaxJaccard {
     }
 };
 
+/**
+ * Whether the biases of a score have a gradient. Without one, the backward pass skips all of its bias terms.
+ *
+ * @tparam Score score policy
+ * @return false if the derivative with respect to the biases is always 0
+ */
+template <typename Score>
+constexpr bool has_bias_grad() {
+    if constexpr (Score::LINEAR) {
+        return Score::D_BIAS != 0.0f;
+    } else {
+        return true;
+    }
+}
+
 } // namespace morph
 
 #endif // MORPHOTTENTION_SCORES_CUH

@@ -74,7 +74,6 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const
  *
  * @param grad_out   gradient of the output [B, N, D]
  * @param Z_q        projected queries X @ W_phi [B, N, H * cube_m]
- * @param Z_k        projected keys X @ W_k [B, N, H * cube_m], Z_q itself when the score shares the projection
  * @param K          key codes of key_codes_launcher, aligned to 16 bytes [B, N, H * cube_m]
  * @param K_bias     key biases of key_codes_launcher [B * H, N]
  * @param V          values X @ W_V [B, N, D]
@@ -83,7 +82,8 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const
  * @param out        output of the forward kernel [B, N, D]
  * @param lse        denominators of the forward kernel [B * H, N]
  * @param dZ_q       gradient of Z_q, zeroed by the caller [B, N, H * cube_m]
- * @param dZ_k       gradient of Z_k, zeroed by the caller [B, N, H * cube_m], dZ_q itself when Z_k is Z_q
+ * @param dK         gradient of K, zeroed by the caller [B, N, H * cube_m]
+ * @param dK_bias    gradient of K_bias, zeroed by the caller [B * H, N]
  * @param dV         gradient of V, zeroed by the caller [B, N, D]
  * @param d_gate_q   gradient of gate_q, zeroed by the caller [H, cube_m]
  * @param d_gate_k   gradient of gate_k, zeroed by the caller [H, cube_m]
@@ -102,12 +102,12 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const
  * @param stream     stream to launch on
  * @throws std::runtime_error on invalid arguments, on an unknown score or if the device has too little shared memory
  */
-void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* Z_k, const __half* K,
-                                        const float* K_bias, const __half* V, const __half* gate_q,
-                                        const __half* gate_k, const __half* out, const float* lse, float* dZ_q,
-                                        float* dZ_k, float* dV, float* d_gate_q, float* d_gate_k, float* d_scales,
-                                        const int B, const int N, const int D, const int H, const int cube_m,
-                                        const int head_dim_v, const float scale, const float* scales, const bool causal,
-                                        const bool mask_diag, const morph::ScoreKind score, cudaStream_t stream);
+void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_q, const __half* K, const float* K_bias,
+                                        const __half* V, const __half* gate_q, const __half* gate_k, const __half* out,
+                                        const float* lse, float* dZ_q, float* dK, float* dK_bias, float* dV,
+                                        float* d_gate_q, float* d_gate_k, float* d_scales, const int B, const int N,
+                                        const int D, const int H, const int cube_m, const int head_dim_v,
+                                        const float scale, const float* scales, const bool causal, const bool mask_diag,
+                                        const morph::ScoreKind score, cudaStream_t stream);
 
 #endif // MORPHOTTENTION_ATTENTION_CUH
