@@ -87,7 +87,7 @@ void key_codes_launcher(const __half* Z_k, const __half* gate_q, const __half* g
     STD_TORCH_CHECK(B > 0 && N > 0 && H > 0, "Invalid dimensions");
     STD_TORCH_CHECK(Z_k && gate_q && gate_k && K && K_bias, "Null pointer");
 
-    dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
+    dispatch(score, cube_m, head_dim_v, N, [&](auto policy, auto config) {
         launch_key_codes<decltype(policy), decltype(config)::CUBE_M>(Z_k, gate_q, gate_k, K, K_bias, B, N, H, stream);
     });
 }

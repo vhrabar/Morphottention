@@ -502,7 +502,7 @@ __global__ __launch_bounds__(Config::BLOCK_SIZE) void morpho_attention_backward_
 }
 
 void check_kernel(const morph::ScoreKind score, const int cube_m, const int head_dim_v) {
-    dispatch(score, cube_m, head_dim_v, [](auto, auto) {});
+    dispatch(score, cube_m, head_dim_v, 1, [](auto, auto) {});
 }
 
 /**
@@ -558,7 +558,7 @@ void attention_forward_kernel_launcher(const __half* Z_q, const __half* K, const
     STD_TORCH_CHECK(H * head_dim_v == D, "H * head_dim_v must equal D");
     STD_TORCH_CHECK(Z_q && K && K_bias && V && gate_q && gate_k && out && lse, "Null pointer");
 
-    dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
+    dispatch(score, cube_m, head_dim_v, N, [&](auto policy, auto config) {
         launch_forward<decltype(policy), decltype(config)>(Z_q, K, K_bias, V, gate_q, gate_k, out, lse, B, N, D, H,
                                                            scale, scales, causal, mask_diag, stream);
     });
@@ -632,7 +632,7 @@ void attention_backward_kernel_launcher(const __half* grad_out, const __half* Z_
     STD_TORCH_CHECK(dZ_q && dZ_k && dV && d_gate_q && d_gate_k, "Null grad pointer");
     STD_TORCH_CHECK((scales == nullptr) == (d_scales == nullptr), "scales and d_scales go together");
 
-    dispatch(score, cube_m, head_dim_v, [&](auto policy, auto config) {
+    dispatch(score, cube_m, head_dim_v, N, [&](auto policy, auto config) {
         launch_backward<decltype(policy), decltype(config)>(grad_out, Z_q, Z_k, K, K_bias, V, gate_q, gate_k, out, lse,
                                                             dZ_q, dZ_k, dV, d_gate_q, d_gate_k, d_scales, B, N, D, H,
                                                             scale, scales, causal, mask_diag, stream);

@@ -7,6 +7,18 @@
 #include <cstdint>
 
 /**
+ * Whether the 64/64 kernels are faster with tiles of 32 rows than of 64.
+ *
+ * @param N sequence length
+ * @return whether to use Config64x64Short
+ */
+inline bool prefers_short_tiles(const int N) {
+    constexpr int MAX_TILES = 7; // tiles of 32 rows, 224 tokens
+    const int tiles = (N + 31) / 32;
+    return tiles % 2 == 1 && tiles <= MAX_TILES;
+}
+
+/**
  * Calls launch with the policy of a score and the config of the given sizes, so that all launchers share one list of
  * kernels.
  *
@@ -14,11 +26,13 @@
  * @param score      score to use
  * @param cube_m     cube width per head
  * @param head_dim_v value width per head
+ * @param N          sequence length, which decides between tile sizes
  * @param launch     callable that takes a score policy and a KernelConfig, both only for their type
  * @throws std::runtime_error on an unknown score or if there is no kernel for the sizes
  */
 template <typename Launch>
-static void dispatch(const morph::ScoreKind score, const int cube_m, const int head_dim_v, const Launch& launch) {
+static void dispatch(const morph::ScoreKind score, const int cube_m, const int head_dim_v, const int N,
+                     const Launch& launch) {
     const auto with_policy = [&](auto policy) {
         const auto fits = [&](auto config) {
             return cube_m == decltype(config)::CUBE_M && head_dim_v == decltype(config)::HEAD_DIM_V;
@@ -30,7 +44,11 @@ static void dispatch(const morph::ScoreKind score, const int cube_m, const int h
         } else if (fits(Config64x48{})) {
             launch(policy, Config64x48{});
         } else if (fits(Config64x64{})) {
-            launch(policy, Config64x64{});
+            if (prefers_short_tiles(N)) {
+                launch(policy, Config64x64Short{});
+            } else {
+                launch(policy, Config64x64{});
+            }
         } else if (fits(Config128x64{})) {
             launch(policy, Config128x64{});
         } else if (fits(Config128x128{})) {

@@ -52,6 +52,8 @@ using Config32x32 = KernelConfig<32, 32, 32, 32, 128>;
 using Config64x48 = KernelConfig<64, 48, 32, 32, 256>;
 /** Kernels for a cube and values of up to 64. */
 using Config64x64 = KernelConfig<64, 64, 64, 64, 512>;
+/** Kernels for a cube and values of up to 64, for the short sequences of prefers_short_tiles. */
+using Config64x64Short = KernelConfig<64, 64, 32, 32, 256>;
 /** Kernels for a cube of up to 128 and values of up to 64. */
 using Config128x64 = KernelConfig<128, 64, 32, 32, 256>;
 /** Kernels for a cube and values of up to 128. */
